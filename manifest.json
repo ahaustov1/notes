@@ -1,0 +1,15 @@
+{
+  "name": "Мои заметки",
+  "short_name": "Заметки",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#181818",
+  "theme_color": "#1e1e1e",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/3209/3209265.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Мои заметки</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#1e1e1e" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #181818;
+      color: #e4e4e4;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .app { display: flex; height: 100%; }
+
+    /* Левая панель со списком */
+    .sidebar {
+      width: 280px;
+      border-right: 1px solid #2e2e2e;
+      display: flex;
+      flex-direction: column;
+      background: #1f1f1f;
+    }
+    .sidebar-header {
+      padding: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #2e2e2e;
+    }
+    .sidebar-header h1 { font-size: 16px; font-weight: 600; }
+    .btn {
+      background: #3b82f6;
+      color: #fff;
+      border: none;
+      padding: 7px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .btn:hover { background: #2563eb; }
+    .btn-danger { background: transparent; color: #ef4444; }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.15); }
+    .btn-back { display: none; background: #2e2e2e; color: #e4e4e4; }
+
+    .notes-list { flex: 1; overflow-y: auto; }
+    .note-item {
+      padding: 12px 14px;
+      border-bottom: 1px solid #2a2a2a;
+      cursor: pointer;
+    }
+    .note-item:hover { background: #282828; }
+    .note-item.active { background: #2e3b4e; }
+    .note-item-title {
+      font-weight: 500;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .note-item-preview {
+      font-size: 12px;
+      color: #888;
+      margin-top: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Правая панель редактора */
+    .editor {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #181818;
+    }
+    .editor-toolbar {
+      padding: 10px 16px;
+      border-bottom: 1px solid #2e2e2e;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .status { font-size: 12px; color: #888; }
+    .title-input {
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 22px;
+      font-weight: 600;
+      padding: 16px 20px 8px;
+      outline: none;
+    }
+    .content-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #d4d4d4;
+      font-size: 15px;
+      line-height: 1.6;
+      padding: 8px 20px 20px;
+      resize: none;
+      outline: none;
+      font-family: inherit;
+    }
+    .empty-state {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #666;
+      font-size: 15px;
+    }
+
+    /* Адаптация под телефон */
+    @media (max-width: 700px) {
+      .sidebar { width: 100%; }
+      .editor { display: none; width: 100%; }
+      .app.mobile-edit .sidebar { display: none; }
+      .app.mobile-edit .editor { display: flex; }
+      .btn-back { display: inline-block; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h1>Заметки</h1>
+        <button class="btn" id="newNoteBtn">+ Новая</button>
+      </div>
+      <div class="notes-list" id="notesList"></div>
+    </aside>
+
+    <main class="editor" id="editor">
+      <div class="empty-state" id="emptyState">Выбери заметку или создай новую</div>
+      <div id="editorFields" style="display: none; flex-direction: column; height: 100%;">
+        <div class="editor-toolbar">
+          <button class="btn btn-back" id="backBtn">← Список</button>
+          <span class="status" id="status">Сохранено</span>
+          <button class="btn btn-danger" id="deleteBtn">Удалить</button>
+        </div>
+        <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
+        <textarea class="content-input" id="noteContent" placeholder="Текст заметки..."></textarea>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://vvlfstpwmdormjroiwhu.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_Xl_KFIYF5d3O5b2gDv4r3g_7pqOrU3X';
+
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    let notes = [];
+    let activeNoteId = null;
+    let saveTimer = null;
+
+    const appEl = document.getElementById('app');
+    const notesListEl = document.getElementById('notesList');
+    const emptyStateEl = document.getElementById('emptyState');
+    const editorFieldsEl = document.getElementById('editorFields');
+    const titleInput = document.getElementById('noteTitle');
+    const contentInput = document.getElementById('noteContent');
+    const statusEl = document.getElementById('status');
+
+    // Загрузка всех заметок
+    async function loadNotes() {
+      const { data, error } = await db
+        .from('notes')
+        .select('*')
+        .order('updated_at', { ascending: false });
+
+      if (error) {
+        statusEl.textContent = 'Ошибка загрузки';
+        console.error(error);
+        return;
+      }
+      notes = data || [];
+      renderList();
+
+      // Если открытая заметка обновилась с другого устройства
+      if (activeNoteId) {
+        const current = notes.find(n => n.id === activeNoteId);
+        if (!current) {
+          closeEditor();
+        } else if (document.activeElement !== titleInput && document.activeElement !== contentInput) {
+          titleInput.value = current.title || '';
+          contentInput.value = current.content || '';
+        }
+      }
+    }
+
+    // Отрисовка списка
+    function renderList() {
+      notesListEl.innerHTML = '';
+      notes.forEach(note => {
+        const item = document.createElement('div');
+        item.className = 'note-item' + (note.id === activeNoteId ? ' active' : '');
+
+        const titleDiv = document.createElement('div');
+        titleDiv.className = 'note-item-title';
+        titleDiv.textContent = note.title.trim() || 'Без названия';
+
+        const previewDiv = document.createElement('div');
+        previewDiv.className = 'note-item-preview';
+        previewDiv.textContent = note.content.trim() || 'Пустая заметка';
+
+        item.appendChild(titleDiv);
+        item.appendChild(previewDiv);
+        item.onclick = () => selectNote(note.id);
+        notesListEl.appendChild(item);
+      });
+    }
+
+    function selectNote(id) {
+      activeNoteId = id;
+      const note = notes.find(n => n.id === id);
+      if (!note) return;
+
+      emptyStateEl.style.display = 'none';
+      editorFieldsEl.style.display = 'flex';
+      titleInput.value = note.title || '';
+      contentInput.value = note.content || '';
+      statusEl.textContent = 'Сохранено';
+      appEl.classList.add('mobile-edit');
+      renderList();
+    }
+
+    function closeEditor() {
+      activeNoteId = null;
+      emptyStateEl.style.display = 'flex';
+      editorFieldsEl.style.display = 'none';
+      appEl.classList.remove('mobile-edit');
+      renderList();
+    }
+
+    // Создание новой заметки
+    document.getElementById('newNoteBtn').onclick = async () => {
+      const { data, error } = await db
+        .from('notes')
+        .insert([{ title: '', content: '' }])
+        .select()
+        .single();
+
+      if (!error && data) {
+        notes.unshift(data);
+        selectNote(data.id);
+        titleInput.focus();
+      }
+    };
+
+    // Автосохранение с задержкой 500 мс после ввода
+    function scheduleSave() {
+      if (!activeNoteId) return;
+      statusEl.textContent = 'Сохранение...';
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        const { error } = await db
+          .from('notes')
+          .update({
+            title: titleInput.value,
+            content: contentInput.value,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', activeNoteId);
+
+        statusEl.textContent = error ? 'Ошибка сохранения' : 'Сохранено';
+      }, 500);
+    }
+
+    titleInput.addEventListener('input', scheduleSave);
+    contentInput.addEventListener('input', scheduleSave);
+
+    // Удаление заметки
+    document.getElementById('deleteBtn').onclick = async () => {
+      if (!activeNoteId) return;
+      await db.from('notes').delete().eq('id', activeNoteId);
+      closeEditor();
+      loadNotes();
+    };
+
+    document.getElementById('backBtn').onclick = () => {
+      appEl.classList.remove('mobile-edit');
+    };
+
+    // Подписка на изменения в реальном времени
+    db.channel('notes-sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => {
+        loadNotes();
+      })
+      .subscribe();
+
+    // Регистрация Service Worker для PWA
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+
+    loadNotes();
+  </script>
+</body>
+</html>
