@@ -86,6 +86,8 @@
       font-size: 14px;
     }
     .btn:hover { background: #2563eb; }
+    .btn-secondary { background: #2a2a2a; color: #e4e4e4; }
+    .btn-secondary:hover { background: #363636; }
     .btn-ghost { background: transparent; color: #aaa; padding: 5px 8px; font-size: 13px; }
     .btn-ghost:hover { background: #2a2a2a; color: #fff; }
     .btn-danger { background: transparent; color: #ef4444; }
@@ -130,6 +132,7 @@
       align-items: center;
       gap: 10px;
     }
+    .toolbar-actions { display: flex; align-items: center; gap: 8px; }
     .status { font-size: 12px; color: #888; }
     .title-input {
       background: transparent;
@@ -140,6 +143,45 @@
       padding: 16px 20px 8px;
       outline: none;
     }
+
+    /* Блок вложений */
+    .attachments-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 4px 20px 10px;
+    }
+    .attachments-bar:empty { display: none; }
+    .attachment-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #242424;
+      border: 1px solid #333;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 13px;
+      max-width: 260px;
+    }
+    .attachment-link {
+      color: #93c5fd;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .attachment-link:hover { text-decoration: underline; }
+    .attachment-remove {
+      background: transparent;
+      border: none;
+      color: #888;
+      cursor: pointer;
+      font-size: 15px;
+      line-height: 1;
+      padding: 0 2px;
+    }
+    .attachment-remove:hover { color: #ef4444; }
+
     .content-input {
       flex: 1;
       background: transparent;
@@ -202,9 +244,14 @@
         <div class="editor-toolbar">
           <button class="btn btn-back" id="backBtn">← Список</button>
           <span class="status" id="status">Сохранено</span>
-          <button class="btn btn-danger" id="deleteBtn">Удалить</button>
+          <div class="toolbar-actions">
+            <input type="file" id="fileInput" multiple hidden />
+            <button class="btn btn-secondary" id="attachBtn">📎 Файл</button>
+            <button class="btn btn-danger" id="deleteBtn">Удалить</button>
+          </div>
         </div>
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
+        <div class="attachments-bar" id="attachmentsBar"></div>
         <textarea class="content-input" id="noteContent" placeholder="Текст заметки..."></textarea>
       </div>
     </main>
@@ -213,6 +260,7 @@
   <script>
     const SUPABASE_URL = 'https://vvlfstpwmdormjroiwhu.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_Xl_KFIYF5d3O5b2gDv4r3g_7pqOrU3X';
+    const BUCKET = 'note-files';
 
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -234,6 +282,8 @@
     const editorFieldsEl = document.getElementById('editorFields');
     const titleInput = document.getElementById('noteTitle');
     const contentInput = document.getElementById('noteContent');
+    const attachmentsBarEl = document.getElementById('attachmentsBar');
+    const fileInput = document.getElementById('fileInput');
     const statusEl = document.getElementById('status');
 
     // Вход
@@ -244,9 +294,7 @@
         email: emailInput.value.trim(),
         password: passwordInput.value
       });
-      if (error) {
-        authErrorEl.textContent = 'Неверный email или пароль';
-      }
+      if (error) authErrorEl.textContent = 'Неверный email или пароль';
     });
 
     // Выход
@@ -254,7 +302,6 @@
       await db.auth.signOut();
     };
 
-    // Отслеживание состояния сессии
     db.auth.onAuthStateChange((event, session) => {
       if (session) {
         authScreenEl.style.display = 'none';
@@ -305,9 +352,12 @@
         const current = notes.find(n => n.id === activeNoteId);
         if (!current) {
           closeEditor();
-        } else if (document.activeElement !== titleInput && document.activeElement !== contentInput) {
-          titleInput.value = current.title || '';
-          contentInput.value = current.content || '';
+        } else {
+          renderAttachments(current.attachments || []);
+          if (document.activeElement !== titleInput && document.activeElement !== contentInput) {
+            titleInput.value = current.title || '';
+            contentInput.value = current.content || '';
+          }
         }
       }
     }
@@ -318,9 +368,10 @@
         const item = document.createElement('div');
         item.className = 'note-item' + (note.id === activeNoteId ? ' active' : '');
 
+        const count = (note.attachments || []).length;
         const titleDiv = document.createElement('div');
         titleDiv.className = 'note-item-title';
-        titleDiv.textContent = note.title.trim() || 'Без названия';
+        titleDiv.textContent = (note.title.trim() || 'Без названия') + (count ? ` 📎${count}` : '');
 
         const previewDiv = document.createElement('div');
         previewDiv.className = 'note-item-preview';
@@ -333,6 +384,96 @@
       });
     }
 
+    function renderAttachments(attachments) {
+      attachmentsBarEl.innerHTML = '';
+      attachments.forEach(att => {
+        const chip = document.createElement('div');
+        chip.className = 'attachment-chip';
+
+        const link = document.createElement('span');
+        link.className = 'attachment-link';
+        link.textContent = `📎 ${att.name}`;
+        link.title = att.name;
+        link.onclick = () => openAttachment(att);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'attachment-remove';
+        removeBtn.textContent = '×';
+        removeBtn.title = 'Удалить файл';
+        removeBtn.onclick = () => removeAttachment(att);
+
+        chip.appendChild(link);
+        chip.appendChild(removeBtn);
+        attachmentsBarEl.appendChild(chip);
+      });
+    }
+
+    // Открытие файла по временной приватной ссылке (действует 60 сек)
+    async function openAttachment(att) {
+      statusEl.textContent = 'Открытие файла...';
+      const { data, error } = await db.storage.from(BUCKET).createSignedUrl(att.path, 60);
+      statusEl.textContent = 'Сохранено';
+      if (error) {
+        alert('Не удалось открыть файл');
+        console.error(error);
+        return;
+      }
+      window.open(data.signedUrl, '_blank');
+    }
+
+    // Удаление одного файла
+    async function removeAttachment(att) {
+      if (!activeNoteId) return;
+      statusEl.textContent = 'Удаление файла...';
+      await db.storage.from(BUCKET).remove([att.path]);
+
+      const current = notes.find(n => n.id === activeNoteId);
+      const updated = (current?.attachments || []).filter(a => a.path !== att.path);
+
+      const { error } = await db
+        .from('notes')
+        .update({ attachments: updated, updated_at: new Date().toISOString() })
+        .eq('id', activeNoteId);
+
+      statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
+      loadNotes();
+    }
+
+    // Загрузка новых файлов
+    document.getElementById('attachBtn').onclick = () => fileInput.click();
+
+    fileInput.addEventListener('change', async () => {
+      if (!activeNoteId || !fileInput.files.length) return;
+      const current = notes.find(n => n.id === activeNoteId);
+      const updated = [...(current?.attachments || [])];
+
+      statusEl.textContent = 'Загрузка файла...';
+
+      for (const file of fileInput.files) {
+        // Генерируем безопасное латинское имя для Storage (кириллица сохраняется в att.name)
+        const ext = file.name.includes('.') ? '.' + file.name.split('.').pop() : '';
+        const safePath = `${activeNoteId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
+
+        const { error: uploadError } = await db.storage.from(BUCKET).upload(safePath, file);
+        if (uploadError) {
+          console.error(uploadError);
+          statusEl.textContent = 'Ошибка загрузки';
+          continue;
+        }
+        updated.push({ name: file.name, path: safePath, size: file.size });
+      }
+
+      fileInput.value = '';
+
+      const { error } = await db
+        .from('notes')
+        .update({ attachments: updated, updated_at: new Date().toISOString() })
+        .eq('id', activeNoteId);
+
+      statusEl.textContent = error ? 'Ошибка сохранения' : 'Сохранено';
+      loadNotes();
+    });
+
     function selectNote(id) {
       activeNoteId = id;
       const note = notes.find(n => n.id === id);
@@ -342,6 +483,7 @@
       editorFieldsEl.style.display = 'flex';
       titleInput.value = note.title || '';
       contentInput.value = note.content || '';
+      renderAttachments(note.attachments || []);
       statusEl.textContent = 'Сохранено';
       appEl.classList.add('mobile-edit');
       renderList();
@@ -358,7 +500,7 @@
     document.getElementById('newNoteBtn').onclick = async () => {
       const { data, error } = await db
         .from('notes')
-        .insert([{ title: '', content: '' }])
+        .insert([{ title: '', content: '', attachments: [] }])
         .select()
         .single();
 
@@ -392,6 +534,11 @@
 
     document.getElementById('deleteBtn').onclick = async () => {
       if (!activeNoteId) return;
+      const current = notes.find(n => n.id === activeNoteId);
+      const paths = (current?.attachments || []).map(a => a.path);
+      if (paths.length) {
+        await db.storage.from(BUCKET).remove(paths);
+      }
       await db.from('notes').delete().eq('id', activeNoteId);
       closeEditor();
       loadNotes();
