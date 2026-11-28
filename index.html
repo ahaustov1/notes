@@ -7,6 +7,8 @@
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#1e1e1e" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -86,11 +88,7 @@
       outline: none;
     }
     .search-input:focus { border-color: #3b82f6; }
-    .tags-filter {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
+    .tags-filter { display: flex; flex-wrap: wrap; gap: 6px; }
     .tag-filter-btn {
       background: #282828;
       color: #aaa;
@@ -121,11 +119,12 @@
       border-radius: 6px;
       cursor: pointer;
       font-size: 14px;
+      white-space: nowrap;
     }
     .btn:hover { background: #2563eb; }
     .btn-secondary { background: #2a2a2a; color: #e4e4e4; }
     .btn-secondary:hover { background: #363636; }
-    .btn-pinned { background: #3b82f6; color: #fff; }
+    .btn-pinned, .btn-active { background: #3b82f6; color: #fff; }
     .btn-ghost { background: transparent; color: #aaa; padding: 5px 8px; font-size: 13px; }
     .btn-ghost:hover { background: #2a2a2a; color: #fff; }
     .btn-danger { background: transparent; color: #ef4444; }
@@ -155,12 +154,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .note-item-tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      margin-top: 6px;
-    }
+    .note-item-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
     .note-tag-badge {
       background: #2b2b2b;
       color: #93c5fd;
@@ -174,6 +168,7 @@
       display: flex;
       flex-direction: column;
       background: #181818;
+      min-width: 0;
     }
     .editor-toolbar {
       padding: 10px 16px;
@@ -181,9 +176,10 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
-    .toolbar-actions { display: flex; align-items: center; gap: 8px; }
+    .toolbar-actions { display: flex; align-items: center; gap: 6px; }
     .status { font-size: 12px; color: #888; }
     .title-input {
       background: transparent;
@@ -242,18 +238,108 @@
     }
     .attachment-remove:hover { color: #ef4444; }
 
+    /* Панель форматирования Markdown */
+    .format-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 20px;
+      border-top: 1px solid #242424;
+      border-bottom: 1px solid #242424;
+      background: #1b1b1b;
+      overflow-x: auto;
+    }
+    .fmt-btn {
+      background: transparent;
+      color: #bbb;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 13px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .fmt-btn:hover { background: #2a2a2a; color: #fff; border-color: #383838; }
+
     .content-input {
       flex: 1;
       background: transparent;
       border: none;
       color: #d4d4d4;
       font-size: 15px;
-      line-height: 1.6;
-      padding: 8px 20px 20px;
+      line-height: 1.65;
+      padding: 14px 20px 24px;
       resize: none;
       outline: none;
       font-family: inherit;
     }
+
+    /* Просмотр Markdown */
+    .markdown-preview {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 20px 30px;
+      color: #d4d4d4;
+      font-size: 15px;
+      line-height: 1.65;
+      display: none;
+    }
+    .markdown-preview h1, .markdown-preview h2, .markdown-preview h3 {
+      color: #fff;
+      margin: 16px 0 8px;
+      line-height: 1.3;
+    }
+    .markdown-preview h1 { font-size: 22px; border-bottom: 1px solid #2e2e2e; padding-bottom: 6px; }
+    .markdown-preview h2 { font-size: 18px; }
+    .markdown-preview h3 { font-size: 16px; }
+    .markdown-preview p { margin-bottom: 10px; }
+    .markdown-preview ul, .markdown-preview ol { margin: 8px 0 12px 22px; }
+    .markdown-preview li { margin-bottom: 4px; }
+    .markdown-preview li:has(> input[type="checkbox"]) {
+      list-style: none;
+      margin-left: -20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .markdown-preview input[type="checkbox"] {
+      margin-top: 4px;
+      width: 16px;
+      height: 16px;
+      accent-color: #3b82f6;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .markdown-preview code {
+      background: #262626;
+      color: #f472b6;
+      padding: 2px 5px;
+      border-radius: 4px;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 13px;
+    }
+    .markdown-preview pre {
+      background: #121212;
+      border: 1px solid #2e2e2e;
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      margin: 10px 0;
+    }
+    .markdown-preview pre code {
+      background: transparent;
+      color: #e4e4e4;
+      padding: 0;
+    }
+    .markdown-preview blockquote {
+      border-left: 3px solid #3b82f6;
+      padding-left: 12px;
+      color: #999;
+      margin: 10px 0;
+    }
+    .markdown-preview a { color: #60a5fa; }
+    .markdown-preview hr { border: none; border-top: 1px solid #2e2e2e; margin: 14px 0; }
+
     .empty-state {
       flex: 1;
       display: flex;
@@ -309,16 +395,28 @@
           <button class="btn btn-back" id="backBtn">← Список</button>
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
+            <button class="btn btn-secondary" id="modeToggleBtn" title="Переключить просмотр Markdown">👁 Просмотр</button>
             <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
-            <button class="btn btn-secondary" id="attachBtn">📎 Файл</button>
+            <button class="btn btn-secondary" id="attachBtn" title="Прикрепить файл">📎</button>
             <button class="btn btn-danger" id="deleteBtn">Удалить</button>
           </div>
         </div>
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
         <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
         <div class="attachments-bar" id="attachmentsBar"></div>
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки..."></textarea>
+
+        <div class="format-bar" id="formatBar">
+          <button class="fmt-btn" data-fmt="bold" title="Жирный"><b>B</b></button>
+          <button class="fmt-btn" data-fmt="italic" title="Курсив"><i>I</i></button>
+          <button class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
+          <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
+          <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
+          <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
+        </div>
+
+        <textarea class="content-input" id="noteContent" placeholder="Текст заметки (поддерживается Markdown и чеклисты - [ ])..."></textarea>
+        <div class="markdown-preview" id="markdownPreview"></div>
       </div>
     </main>
   </div>
@@ -329,11 +427,13 @@
     const BUCKET = 'note-files';
 
     const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    marked.setOptions({ breaks: true, gfm: true });
 
     let notes = [];
     let activeNoteId = null;
     let activeTag = null;
     let searchQuery = '';
+    let isPreviewMode = false;
     let saveTimer = null;
     let realtimeChannel = null;
 
@@ -353,6 +453,9 @@
     const titleInput = document.getElementById('noteTitle');
     const tagsInput = document.getElementById('noteTags');
     const contentInput = document.getElementById('noteContent');
+    const formatBarEl = document.getElementById('formatBar');
+    const previewEl = document.getElementById('markdownPreview');
+    const modeToggleBtn = document.getElementById('modeToggleBtn');
     const attachmentsBarEl = document.getElementById('attachmentsBar');
     const fileInput = document.getElementById('fileInput');
     const pinBtn = document.getElementById('pinBtn');
@@ -434,17 +537,110 @@
             titleInput.value = current.title || '';
             tagsInput.value = (current.tags || []).join(', ');
             contentInput.value = current.content || '';
+            if (isPreviewMode) renderPreview();
           }
         }
       }
     }
 
-    // Фильтр по тегам в сайдбаре
+    // Переключение Редактор / Просмотр
+    function setPreviewMode(enabled) {
+      isPreviewMode = enabled;
+      if (isPreviewMode) {
+        contentInput.style.display = 'none';
+        formatBarEl.style.display = 'none';
+        previewEl.style.display = 'block';
+        modeToggleBtn.textContent = '✏️ Редактор';
+        modeToggleBtn.className = 'btn btn-active';
+        renderPreview();
+      } else {
+        contentInput.style.display = 'block';
+        formatBarEl.style.display = 'flex';
+        previewEl.style.display = 'none';
+        modeToggleBtn.textContent = '👁 Просмотр';
+        modeToggleBtn.className = 'btn btn-secondary';
+      }
+    }
+
+    modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
+
+    // Отрисовка Markdown + интерактивные галочки
+    function renderPreview() {
+      const rawHtml = marked.parse(contentInput.value || '*Пустая заметка*');
+      previewEl.innerHTML = DOMPurify.sanitize(rawHtml);
+
+      // Делаем чекбоксы кликабельными
+      const checkboxes = previewEl.querySelectorAll('input[type="checkbox"]');
+      checkboxes.forEach((cb, index) => {
+        cb.removeAttribute('disabled');
+        cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
+      });
+
+      // Ссылки открываются в новой вкладке
+      previewEl.querySelectorAll('a').forEach(a => {
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      });
+    }
+
+    function toggleCheckboxInMarkdown(targetIndex, isChecked) {
+      let currentIndex = 0;
+      const updatedText = contentInput.value.replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (match, p1, p2, p3) => {
+        if (currentIndex++ === targetIndex) {
+          return `${p1}${isChecked ? 'x' : ' '}${p3}`;
+        }
+        return match;
+      });
+      contentInput.value = updatedText;
+      scheduleSave();
+    }
+
+    // Кнопки быстрого форматирования
+    formatBarEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.fmt-btn');
+      if (!btn) return;
+      const type = btn.dataset.fmt;
+      const start = contentInput.selectionStart;
+      const end = contentInput.selectionEnd;
+      const text = contentInput.value;
+      const selected = text.slice(start, end);
+
+      let replacement = '';
+      let cursorOffset = 0;
+
+      if (type === 'bold') {
+        replacement = `**${selected || 'текст'}**`;
+        cursorOffset = selected ? replacement.length : 2;
+      } else if (type === 'italic') {
+        replacement = `*${selected || 'текст'}*`;
+        cursorOffset = selected ? replacement.length : 1;
+      } else if (type === 'heading') {
+        replacement = `\n## ${selected || 'Заголовок'}\n`;
+        cursorOffset = replacement.length;
+      } else if (type === 'checklist') {
+        const prefix = start > 0 && text[start - 1] !== '\n' ? '\n' : '';
+        replacement = `${prefix}- [ ] ${selected}`;
+        cursorOffset = replacement.length;
+      } else if (type === 'list') {
+        const prefix = start > 0 && text[start - 1] !== '\n' ? '\n' : '';
+        replacement = `${prefix}- ${selected}`;
+        cursorOffset = replacement.length;
+      } else if (type === 'code') {
+        replacement = `\n\`\`\`\n${selected || 'код'}\n\`\`\`\n`;
+        cursorOffset = selected ? replacement.length : 5;
+      }
+
+      contentInput.setRangeText(replacement, start, end, 'end');
+      contentInput.focus();
+      if (!selected && (type === 'bold' || type === 'italic')) {
+        contentInput.setSelectionRange(start + cursorOffset, start + replacement.length - cursorOffset);
+      }
+      scheduleSave();
+    });
+
     function renderTagsFilter() {
       const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
-      if (activeTag && !allTags.includes(activeTag)) {
-        activeTag = null;
-      }
+      if (activeTag && !allTags.includes(activeTag)) activeTag = null;
 
       tagsFilterEl.innerHTML = '';
       if (!allTags.length) return;
@@ -464,7 +660,6 @@
       });
     }
 
-    // Отрисовка списка с учётом поиска и выбранного тега
     function renderList() {
       notesListEl.innerHTML = '';
       const q = searchQuery.toLowerCase();
@@ -524,7 +719,6 @@
       pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
     }
 
-    // Закрепление / открепление
     pinBtn.onclick = async () => {
       if (!activeNoteId) return;
       const current = notes.find(n => n.id === activeNoteId);
@@ -641,6 +835,7 @@
       contentInput.value = note.content || '';
       updatePinButton(note.is_pinned);
       renderAttachments(note.attachments || []);
+      if (isPreviewMode) renderPreview();
       statusEl.textContent = 'Сохранено';
       appEl.classList.add('mobile-edit');
       renderList();
@@ -655,7 +850,6 @@
     }
 
     document.getElementById('newNoteBtn').onclick = async () => {
-      // Если сейчас выбран фильтр по тегу, сразу присвоим его новой заметке
       const initialTags = activeTag ? [activeTag] : [];
       const { data, error } = await db
         .from('notes')
@@ -666,6 +860,7 @@
       if (!error && data) {
         notes.unshift(data);
         renderTagsFilter();
+        setPreviewMode(false);
         selectNote(data.id);
         titleInput.focus();
       }
