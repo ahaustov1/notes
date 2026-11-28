@@ -52,7 +52,7 @@
     /* Основное приложение */
     .app { display: none; height: 100%; }
     .sidebar {
-      width: 280px;
+      width: 300px;
       border-right: 1px solid #2e2e2e;
       display: flex;
       flex-direction: column;
@@ -66,6 +66,43 @@
       border-bottom: 1px solid #2e2e2e;
     }
     .sidebar-header h1 { font-size: 16px; font-weight: 600; }
+
+    /* Поиск и фильтр по тегам */
+    .sidebar-controls {
+      padding: 10px 12px;
+      border-bottom: 1px solid #2e2e2e;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .search-input {
+      width: 100%;
+      background: #181818;
+      border: 1px solid #333;
+      color: #e4e4e4;
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input:focus { border-color: #3b82f6; }
+    .tags-filter {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tag-filter-btn {
+      background: #282828;
+      color: #aaa;
+      border: 1px solid #333;
+      border-radius: 12px;
+      padding: 3px 9px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .tag-filter-btn:hover { background: #333; color: #fff; }
+    .tag-filter-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+
     .sidebar-footer {
       padding: 10px 14px;
       border-top: 1px solid #2e2e2e;
@@ -88,6 +125,7 @@
     .btn:hover { background: #2563eb; }
     .btn-secondary { background: #2a2a2a; color: #e4e4e4; }
     .btn-secondary:hover { background: #363636; }
+    .btn-pinned { background: #3b82f6; color: #fff; }
     .btn-ghost { background: transparent; color: #aaa; padding: 5px 8px; font-size: 13px; }
     .btn-ghost:hover { background: #2a2a2a; color: #fff; }
     .btn-danger { background: transparent; color: #ef4444; }
@@ -117,6 +155,19 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .note-item-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+    .note-tag-badge {
+      background: #2b2b2b;
+      color: #93c5fd;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
 
     .editor {
       flex: 1;
@@ -140,9 +191,18 @@
       color: #fff;
       font-size: 22px;
       font-weight: 600;
-      padding: 16px 20px 8px;
+      padding: 16px 20px 6px;
       outline: none;
     }
+    .tags-input {
+      background: transparent;
+      border: none;
+      color: #93c5fd;
+      font-size: 13px;
+      padding: 4px 20px 10px;
+      outline: none;
+    }
+    .tags-input::placeholder { color: #555; }
 
     /* Блок вложений */
     .attachments-bar {
@@ -231,6 +291,10 @@
         <h1>Заметки</h1>
         <button class="btn" id="newNoteBtn">+ Новая</button>
       </div>
+      <div class="sidebar-controls">
+        <input type="search" class="search-input" id="searchInput" placeholder="Поиск по заметкам..." />
+        <div class="tags-filter" id="tagsFilter"></div>
+      </div>
       <div class="notes-list" id="notesList"></div>
       <div class="sidebar-footer">
         <span id="userEmail"></span>
@@ -245,12 +309,14 @@
           <button class="btn btn-back" id="backBtn">← Список</button>
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
+            <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
             <button class="btn btn-secondary" id="attachBtn">📎 Файл</button>
             <button class="btn btn-danger" id="deleteBtn">Удалить</button>
           </div>
         </div>
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
+        <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
         <div class="attachments-bar" id="attachmentsBar"></div>
         <textarea class="content-input" id="noteContent" placeholder="Текст заметки..."></textarea>
       </div>
@@ -266,6 +332,8 @@
 
     let notes = [];
     let activeNoteId = null;
+    let activeTag = null;
+    let searchQuery = '';
     let saveTimer = null;
     let realtimeChannel = null;
 
@@ -277,13 +345,17 @@
     const userEmailEl = document.getElementById('userEmail');
 
     const appEl = document.getElementById('app');
+    const searchInput = document.getElementById('searchInput');
+    const tagsFilterEl = document.getElementById('tagsFilter');
     const notesListEl = document.getElementById('notesList');
     const emptyStateEl = document.getElementById('emptyState');
     const editorFieldsEl = document.getElementById('editorFields');
     const titleInput = document.getElementById('noteTitle');
+    const tagsInput = document.getElementById('noteTags');
     const contentInput = document.getElementById('noteContent');
     const attachmentsBarEl = document.getElementById('attachmentsBar');
     const fileInput = document.getElementById('fileInput');
+    const pinBtn = document.getElementById('pinBtn');
     const statusEl = document.getElementById('status');
 
     // Вход
@@ -338,6 +410,7 @@
       const { data, error } = await db
         .from('notes')
         .select('*')
+        .order('is_pinned', { ascending: false })
         .order('updated_at', { ascending: false });
 
       if (error) {
@@ -346,6 +419,7 @@
         return;
       }
       notes = data || [];
+      renderTagsFilter();
       renderList();
 
       if (activeNoteId) {
@@ -353,25 +427,68 @@
         if (!current) {
           closeEditor();
         } else {
+          updatePinButton(current.is_pinned);
           renderAttachments(current.attachments || []);
-          if (document.activeElement !== titleInput && document.activeElement !== contentInput) {
+          const isEditing = [titleInput, tagsInput, contentInput].includes(document.activeElement);
+          if (!isEditing) {
             titleInput.value = current.title || '';
+            tagsInput.value = (current.tags || []).join(', ');
             contentInput.value = current.content || '';
           }
         }
       }
     }
 
+    // Фильтр по тегам в сайдбаре
+    function renderTagsFilter() {
+      const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
+      if (activeTag && !allTags.includes(activeTag)) {
+        activeTag = null;
+      }
+
+      tagsFilterEl.innerHTML = '';
+      if (!allTags.length) return;
+
+      const allBtn = document.createElement('button');
+      allBtn.className = 'tag-filter-btn' + (activeTag === null ? ' active' : '');
+      allBtn.textContent = 'Все';
+      allBtn.onclick = () => { activeTag = null; renderTagsFilter(); renderList(); };
+      tagsFilterEl.appendChild(allBtn);
+
+      allTags.forEach(tag => {
+        const btn = document.createElement('button');
+        btn.className = 'tag-filter-btn' + (activeTag === tag ? ' active' : '');
+        btn.textContent = '#' + tag;
+        btn.onclick = () => { activeTag = tag; renderTagsFilter(); renderList(); };
+        tagsFilterEl.appendChild(btn);
+      });
+    }
+
+    // Отрисовка списка с учётом поиска и выбранного тега
     function renderList() {
       notesListEl.innerHTML = '';
-      notes.forEach(note => {
+      const q = searchQuery.toLowerCase();
+
+      const filtered = notes.filter(note => {
+        const noteTags = note.tags || [];
+        if (activeTag && !noteTags.includes(activeTag)) return false;
+        if (!q) return true;
+        return (
+          (note.title || '').toLowerCase().includes(q) ||
+          (note.content || '').toLowerCase().includes(q) ||
+          noteTags.some(t => t.toLowerCase().includes(q))
+        );
+      });
+
+      filtered.forEach(note => {
         const item = document.createElement('div');
         item.className = 'note-item' + (note.id === activeNoteId ? ' active' : '');
 
         const count = (note.attachments || []).length;
+        const pinPrefix = note.is_pinned ? '📌 ' : '';
         const titleDiv = document.createElement('div');
         titleDiv.className = 'note-item-title';
-        titleDiv.textContent = (note.title.trim() || 'Без названия') + (count ? ` 📎${count}` : '');
+        titleDiv.textContent = pinPrefix + (note.title.trim() || 'Без названия') + (count ? ` 📎${count}` : '');
 
         const previewDiv = document.createElement('div');
         previewDiv.className = 'note-item-preview';
@@ -379,10 +496,52 @@
 
         item.appendChild(titleDiv);
         item.appendChild(previewDiv);
+
+        if ((note.tags || []).length) {
+          const tagsDiv = document.createElement('div');
+          tagsDiv.className = 'note-item-tags';
+          note.tags.forEach(t => {
+            const badge = document.createElement('span');
+            badge.className = 'note-tag-badge';
+            badge.textContent = '#' + t;
+            tagsDiv.appendChild(badge);
+          });
+          item.appendChild(tagsDiv);
+        }
+
         item.onclick = () => selectNote(note.id);
         notesListEl.appendChild(item);
       });
     }
+
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value.trim();
+      renderList();
+    });
+
+    function updatePinButton(isPinned) {
+      pinBtn.className = 'btn ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
+      pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
+    }
+
+    // Закрепление / открепление
+    pinBtn.onclick = async () => {
+      if (!activeNoteId) return;
+      const current = notes.find(n => n.id === activeNoteId);
+      if (!current) return;
+
+      const nextPinned = !current.is_pinned;
+      updatePinButton(nextPinned);
+      statusEl.textContent = 'Сохранение...';
+
+      const { error } = await db
+        .from('notes')
+        .update({ is_pinned: nextPinned })
+        .eq('id', activeNoteId);
+
+      statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
+      loadNotes();
+    };
 
     function renderAttachments(attachments) {
       attachmentsBarEl.innerHTML = '';
@@ -408,7 +567,6 @@
       });
     }
 
-    // Открытие файла по временной приватной ссылке (действует 60 сек)
     async function openAttachment(att) {
       statusEl.textContent = 'Открытие файла...';
       const { data, error } = await db.storage.from(BUCKET).createSignedUrl(att.path, 60);
@@ -421,7 +579,6 @@
       window.open(data.signedUrl, '_blank');
     }
 
-    // Удаление одного файла
     async function removeAttachment(att) {
       if (!activeNoteId) return;
       statusEl.textContent = 'Удаление файла...';
@@ -439,7 +596,6 @@
       loadNotes();
     }
 
-    // Загрузка новых файлов
     document.getElementById('attachBtn').onclick = () => fileInput.click();
 
     fileInput.addEventListener('change', async () => {
@@ -450,7 +606,6 @@
       statusEl.textContent = 'Загрузка файла...';
 
       for (const file of fileInput.files) {
-        // Генерируем безопасное латинское имя для Storage (кириллица сохраняется в att.name)
         const ext = file.name.includes('.') ? '.' + file.name.split('.').pop() : '';
         const safePath = `${activeNoteId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
 
@@ -482,7 +637,9 @@
       emptyStateEl.style.display = 'none';
       editorFieldsEl.style.display = 'flex';
       titleInput.value = note.title || '';
+      tagsInput.value = (note.tags || []).join(', ');
       contentInput.value = note.content || '';
+      updatePinButton(note.is_pinned);
       renderAttachments(note.attachments || []);
       statusEl.textContent = 'Сохранено';
       appEl.classList.add('mobile-edit');
@@ -498,28 +655,41 @@
     }
 
     document.getElementById('newNoteBtn').onclick = async () => {
+      // Если сейчас выбран фильтр по тегу, сразу присвоим его новой заметке
+      const initialTags = activeTag ? [activeTag] : [];
       const { data, error } = await db
         .from('notes')
-        .insert([{ title: '', content: '', attachments: [] }])
+        .insert([{ title: '', content: '', attachments: [], is_pinned: false, tags: initialTags }])
         .select()
         .single();
 
       if (!error && data) {
         notes.unshift(data);
+        renderTagsFilter();
         selectNote(data.id);
         titleInput.focus();
       }
     };
+
+    function parseTags(str) {
+      return [...new Set(
+        str.split(',')
+          .map(t => t.trim().replace(/^#/, ''))
+          .filter(Boolean)
+      )];
+    }
 
     function scheduleSave() {
       if (!activeNoteId) return;
       statusEl.textContent = 'Сохранение...';
       clearTimeout(saveTimer);
       saveTimer = setTimeout(async () => {
+        const parsedTags = parseTags(tagsInput.value);
         const { error } = await db
           .from('notes')
           .update({
             title: titleInput.value,
+            tags: parsedTags,
             content: contentInput.value,
             updated_at: new Date().toISOString()
           })
@@ -530,6 +700,7 @@
     }
 
     titleInput.addEventListener('input', scheduleSave);
+    tagsInput.addEventListener('input', scheduleSave);
     contentInput.addEventListener('input', scheduleSave);
 
     document.getElementById('deleteBtn').onclick = async () => {
