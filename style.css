@@ -249,6 +249,42 @@ body {
 }
 .tags-input::placeholder { color: #555; }
 
+/* Привязка заметки к графам в редакторе */
+.note-graphs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 20px 10px;
+}
+.note-graphs-bar:empty { display: none; }
+.note-graphs-label {
+  font-size: 12px;
+  color: #777;
+  margin-right: 2px;
+}
+.note-graph-chip {
+  background: #242424;
+  color: #aaa;
+  border: 1px solid #333;
+  border-radius: 12px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.note-graph-chip:hover { background: #303030; color: #fff; }
+.note-graph-chip.active {
+  background: #3b82f6;
+  color: #fff;
+  border-color: #3b82f6;
+}
+.note-graph-chip.auto {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  border-color: #3b82f6;
+}
+
 /* Прогресс-бар загрузки */
 .upload-progress {
   display: none;
@@ -420,26 +456,6 @@ body {
 .dot-dep { background: #f59e0b; }
 .dot-wiki { background: #3b82f6; }
 
-.empty-state {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #666;
-  font-size: 15px;
-  padding: 20px;
-  text-align: center;
-}
-
-@media (max-width: 760px) {
-  .sidebar { width: 100%; }
-  .editor { display: none; width: 100%; }
-  .app.mobile-edit .sidebar { display: none; }
-  .app.mobile-edit .editor { display: flex; }
-  .btn-back { display: inline-block; }
-  .tree-add-btn { opacity: 1; }
-}
-
 /* Панель управления несколькими графами */
 .graph-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .graph-select {
@@ -482,3 +498,23 @@ body {
   cursor: pointer;
 }
 .graph-creator-actions { display: flex; gap: 8px; }
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #666;
+  font-size: 15px;
+  padding: 20px;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .sidebar { width: 100%; }
+  .editor { display: none; width: 100%; }
+  .app.mobile-edit .sidebar { display: none; }
+  .app.mobile-edit .editor { display: flex; }
+  .btn-back { display: inline-block; }
+  .tree-add-btn { opacity: 1; }
+}
