@@ -9,7 +9,7 @@ let notes = [];
 let noteLinks = [];
 let graphs = [];
 let activeNoteId = null;
-let activeTag = null;
+let selectedTags = new Set();
 let activeGraphId = 'all';
 let searchQuery = '';
 let isPreviewMode = false;
@@ -29,7 +29,10 @@ const userEmailEl = document.getElementById('userEmail');
 
 const appEl = document.getElementById('app');
 const searchInput = document.getElementById('searchInput');
-const tagsFilterEl = document.getElementById('tagsFilter');
+const tagsDropdownEl = document.getElementById('tagsDropdown');
+const tagsDropdownBtn = document.getElementById('tagsDropdownBtn');
+const tagsDropdownLabel = document.getElementById('tagsDropdownLabel');
+const tagsDropdownMenu = document.getElementById('tagsDropdownMenu');
 const notesListEl = document.getElementById('notesList');
 const emptyStateEl = document.getElementById('emptyState');
 const editorFieldsEl = document.getElementById('editorFields');
@@ -97,6 +100,7 @@ db.auth.onAuthStateChange((event, session) => {
     notes = [];
     noteLinks = [];
     graphs = [];
+    selectedTags.clear();
     activeGraphId = 'all';
     closeEditor();
     stopRealtime();
@@ -166,26 +170,76 @@ async function loadAllData() {
   }
 }
 
-// --- Фильтр тегов ---
+// --- Выпадающий фильтр тегов с галочками ---
+tagsDropdownBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  tagsDropdownEl.classList.toggle('open');
+});
+
+document.addEventListener('click', (e) => {
+  if (!tagsDropdownEl.contains(e.target)) {
+    tagsDropdownEl.classList.remove('open');
+  }
+});
+
 function renderTagsFilter() {
   const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
-  if (activeTag && !allTags.includes(activeTag)) activeTag = null;
+  [...selectedTags].forEach(t => {
+    if (!allTags.includes(t)) selectedTags.delete(t);
+  });
 
-  tagsFilterEl.innerHTML = '';
-  if (!allTags.length) return;
+  if (!allTags.length) {
+    tagsDropdownEl.style.display = 'none';
+    tagsDropdownEl.classList.remove('open', 'has-selection');
+    return;
+  }
 
-  const allBtn = document.createElement('button');
-  allBtn.className = 'tag-filter-btn' + (activeTag === null ? ' active' : '');
-  allBtn.textContent = 'Все';
-  allBtn.onclick = () => { activeTag = null; renderTagsFilter(); renderSidebarTree(); };
-  tagsFilterEl.appendChild(allBtn);
+  tagsDropdownEl.style.display = 'block';
+  tagsDropdownEl.classList.toggle('has-selection', selectedTags.size > 0);
+
+  if (selectedTags.size === 0) {
+    tagsDropdownLabel.textContent = 'Теги: Все';
+  } else if (selectedTags.size <= 2) {
+    tagsDropdownLabel.textContent = 'Теги: ' + [...selectedTags].map(t => '#' + t).join(', ');
+  } else {
+    tagsDropdownLabel.textContent = `Выбрано тегов: ${selectedTags.size}`;
+  }
+
+  tagsDropdownMenu.innerHTML = '';
+
+  if (selectedTags.size > 0) {
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'tags-dropdown-clear';
+    clearBtn.textContent = '× Сбросить выбор';
+    clearBtn.onclick = () => {
+      selectedTags.clear();
+      renderTagsFilter();
+      renderSidebarTree();
+    };
+    tagsDropdownMenu.appendChild(clearBtn);
+  }
 
   allTags.forEach(tag => {
-    const btn = document.createElement('button');
-    btn.className = 'tag-filter-btn' + (activeTag === tag ? ' active' : '');
-    btn.textContent = '#' + tag;
-    btn.onclick = () => { activeTag = tag; renderTagsFilter(); renderSidebarTree(); };
-    tagsFilterEl.appendChild(btn);
+    const label = document.createElement('label');
+    label.className = 'tag-dropdown-item';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = selectedTags.has(tag);
+    cb.addEventListener('change', () => {
+      if (cb.checked) selectedTags.add(tag);
+      else selectedTags.delete(tag);
+      renderTagsFilter();
+      renderSidebarTree();
+    });
+
+    const text = document.createElement('span');
+    text.textContent = '#' + tag;
+
+    label.appendChild(cb);
+    label.appendChild(text);
+    tagsDropdownMenu.appendChild(label);
   });
 }
 
@@ -194,10 +248,10 @@ function renderSidebarTree() {
   notesListEl.innerHTML = '';
   const q = searchQuery.toLowerCase();
 
-  if (q || activeTag) {
+  if (q || selectedTags.size > 0) {
     const filtered = notes.filter(note => {
       const noteTags = note.tags || [];
-      if (activeTag && !noteTags.includes(activeTag)) return false;
+      if (selectedTags.size > 0 && !noteTags.some(t => selectedTags.has(t))) return false;
       if (!q) return true;
       return (
         (note.title || '').toLowerCase().includes(q) ||
@@ -364,7 +418,7 @@ parentSelect.addEventListener('change', async () => {
 
 // --- Создание, выбор и удаление заметок ---
 async function createNote(parentId = null) {
-  const initialTags = activeTag ? [activeTag] : [];
+  const initialTags = selectedTags.size > 0 ? [...selectedTags] : [];
   const { data, error } = await db
     .from('notes')
     .insert([{ title: '', content: '', attachments: [], is_pinned: false, tags: initialTags, parent_id: parentId }])
