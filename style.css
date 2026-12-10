@@ -411,8 +411,8 @@ body {
 .link-chip-del:hover { color: #ef4444; }
 
 /* Граф */
-.graph-view { display: flex; flex-direction: column; height: 100%; }
-.graph-canvas { flex: 1; background: #141414; }
+.graph-view { display: flex; flex-direction: column; height: 100%; width: 100%; }
+.graph-canvas { flex: 1; width: 100%; min-height: 0; background: #141414; position: relative; }
 .graph-legend { display: flex; gap: 14px; font-size: 12px; color: #aaa; flex-wrap: wrap; }
 .legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
