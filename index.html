@@ -200,6 +200,48 @@
     }
     .tags-input::placeholder { color: #555; }
 
+    /* Прогресс-бар загрузки файла */
+    .upload-progress {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0 20px 10px;
+      padding: 8px 12px;
+      background: #222;
+      border: 1px solid #333;
+      border-radius: 6px;
+    }
+    .upload-progress.visible { display: flex; }
+    .upload-progress-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #ccc;
+      gap: 10px;
+    }
+    .upload-progress-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .upload-progress-percent {
+      color: #60a5fa;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .upload-progress-track {
+      height: 6px;
+      background: #333;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .upload-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #3b82f6;
+      transition: width 0.12s linear;
+    }
+
     /* Блок вложений */
     .attachments-bar {
       display: flex;
@@ -404,6 +446,17 @@
         </div>
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
         <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
+
+        <div class="upload-progress" id="uploadProgress">
+          <div class="upload-progress-header">
+            <span class="upload-progress-name" id="uploadProgressName">Загрузка...</span>
+            <span class="upload-progress-percent" id="uploadProgressPercent">0%</span>
+          </div>
+          <div class="upload-progress-track">
+            <div class="upload-progress-fill" id="uploadProgressFill"></div>
+          </div>
+        </div>
+
         <div class="attachments-bar" id="attachmentsBar"></div>
 
         <div class="format-bar" id="formatBar">
@@ -460,6 +513,11 @@
     const fileInput = document.getElementById('fileInput');
     const pinBtn = document.getElementById('pinBtn');
     const statusEl = document.getElementById('status');
+
+    const uploadProgressEl = document.getElementById('uploadProgress');
+    const uploadProgressNameEl = document.getElementById('uploadProgressName');
+    const uploadProgressPercentEl = document.getElementById('uploadProgressPercent');
+    const uploadProgressFillEl = document.getElementById('uploadProgressFill');
 
     // Вход
     loginForm.addEventListener('submit', async (e) => {
@@ -564,19 +622,16 @@
 
     modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
 
-    // Отрисовка Markdown + интерактивные галочки
     function renderPreview() {
       const rawHtml = marked.parse(contentInput.value || '*Пустая заметка*');
       previewEl.innerHTML = DOMPurify.sanitize(rawHtml);
 
-      // Делаем чекбоксы кликабельными
       const checkboxes = previewEl.querySelectorAll('input[type="checkbox"]');
       checkboxes.forEach((cb, index) => {
         cb.removeAttribute('disabled');
         cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
       });
 
-      // Ссылки открываются в новой вкладке
       previewEl.querySelectorAll('a').forEach(a => {
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
@@ -595,7 +650,6 @@
       scheduleSave();
     }
 
-    // Кнопки быстрого форматирования
     formatBarEl.addEventListener('click', (e) => {
       const btn = e.target.closest('.fmt-btn');
       if (!btn) return;
@@ -790,29 +844,82 @@
       loadNotes();
     }
 
+    // Загрузка файла через XMLHttpRequest с отслеживанием процентов
+    function uploadFileWithProgress(safePath, file, accessToken, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        const url = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${safePath}`;
+
+        xhr.open('POST', url, true);
+        xhr.setRequestHeader('apikey', SUPABASE_KEY);
+        xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+        xhr.setRequestHeader('x-upsert', 'false');
+
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) {
+            const percent = Math.round((e.loaded / e.total) * 100);
+            onProgress(percent);
+          }
+        };
+
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress(100);
+            resolve();
+          } else {
+            reject(new Error(`Ошибка ${xhr.status}: ${xhr.responseText}`));
+          }
+        };
+
+        xhr.onerror = () => reject(new Error('Ошибка сети при загрузке файла'));
+        xhr.send(file);
+      });
+    }
+
     document.getElementById('attachBtn').onclick = () => fileInput.click();
 
     fileInput.addEventListener('change', async () => {
       if (!activeNoteId || !fileInput.files.length) return;
+
+      const { data: { session } } = await db.auth.getSession();
+      if (!session) return;
+
       const current = notes.find(n => n.id === activeNoteId);
       const updated = [...(current?.attachments || [])];
+      const files = Array.from(fileInput.files);
 
-      statusEl.textContent = 'Загрузка файла...';
+      uploadProgressEl.classList.add('visible');
 
-      for (const file of fileInput.files) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
         const ext = file.name.includes('.') ? '.' + file.name.split('.').pop() : '';
         const safePath = `${activeNoteId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
 
-        const { error: uploadError } = await db.storage.from(BUCKET).upload(safePath, file);
-        if (uploadError) {
-          console.error(uploadError);
+        const label = files.length > 1
+          ? `Загрузка (${i + 1}/${files.length}): ${file.name}`
+          : `Загрузка: ${file.name}`;
+
+        uploadProgressNameEl.textContent = label;
+        uploadProgressPercentEl.textContent = '0%';
+        uploadProgressFillEl.style.width = '0%';
+        statusEl.textContent = 'Загрузка 0%...';
+
+        try {
+          await uploadFileWithProgress(safePath, file, session.access_token, (percent) => {
+            uploadProgressPercentEl.textContent = `${percent}%`;
+            uploadProgressFillEl.style.width = `${percent}%`;
+            statusEl.textContent = `Загрузка ${percent}%...`;
+          });
+          updated.push({ name: file.name, path: safePath, size: file.size });
+        } catch (err) {
+          console.error(err);
           statusEl.textContent = 'Ошибка загрузки';
-          continue;
         }
-        updated.push({ name: file.name, path: safePath, size: file.size });
       }
 
       fileInput.value = '';
+      uploadProgressEl.classList.remove('visible');
 
       const { error } = await db
         .from('notes')
