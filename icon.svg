@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1e1e1e" />
+  <g fill="none" stroke="#e4e4e4" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    
+    <path d="M56 56 L56 456" />
+    <path d="M56 56 L210 444" />
+    <path d="M56 56 L346 346" />
+    <path d="M56 56 L444 210" />
+    <path d="M56 56 L456 56" />
+
+    
+    <path d="M56 156 Q90 135 94 152 Q120 128 128 128 Q128 120 152 94 Q135 90 156 56" />
+    
+    <path d="M56 256 Q105 220 132 248 Q165 205 198 198 Q205 165 248 132 Q220 105 256 56" />
+    
+    <path d="M56 356 Q122 308 171 345 Q215 280 270 270 Q280 215 345 171 Q308 122 356 56" />
+    
+    <path d="M56 440 Q138 380 202 424 Q260 345 332 332 Q345 260 424 202 Q380 138 440 56" />
+  </g>
+</svg>
