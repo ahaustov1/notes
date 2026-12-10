@@ -682,6 +682,11 @@ graphToggleBtn.onclick = () => setGraphMode(!isGraphMode);
 document.getElementById('closeGraphBtn').onclick = () => setGraphMode(false);
 
 function renderGraph() {
+  if (typeof vis === 'undefined') {
+    graphCanvasEl.innerHTML = '<div style="padding:20px;color:#ef4444;">Библиотека графа (vis-network) не загрузилась. Проверь консоль (F12).</div>';
+    return;
+  }
+
   const nodesData = notes.map(n => ({
     id: n.id,
     label: (n.title.trim() || 'Без названия').slice(0, 28),
@@ -734,10 +739,13 @@ function renderGraph() {
     interaction: { hover: true }
   };
 
-  if (networkInstance) networkInstance.destroy();
-  networkInstance = new vis.Network(graphCanvasEl, { nodes: nodesData, edges: edgesData }, options);
-  networkInstance.on('click', (params) => {
-    if (params.nodes.length) selectNote(params.nodes[0]);
+  requestAnimationFrame(() => {
+    if (networkInstance) networkInstance.destroy();
+    networkInstance = new vis.Network(graphCanvasEl, { nodes: nodesData, edges: edgesData }, options);
+    networkInstance.on('click', (params) => {
+      if (params.nodes.length) selectNote(params.nodes[0]);
+    });
+    networkInstance.once('stabilizationIterationsDone', () => networkInstance.fit());
   });
 }
 
