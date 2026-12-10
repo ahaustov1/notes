@@ -36,7 +36,13 @@
       </div>
       <div class="sidebar-controls">
         <input type="search" class="search-input" id="searchInput" placeholder="Поиск по заметкам и тегам..." />
-        <div class="tags-filter" id="tagsFilter"></div>
+        <div class="tags-dropdown" id="tagsDropdown" style="display: none;">
+          <button type="button" class="tags-dropdown-btn" id="tagsDropdownBtn">
+            <span id="tagsDropdownLabel">Теги: Все</span>
+            <span class="tags-dropdown-arrow">▼</span>
+          </button>
+          <div class="tags-dropdown-menu" id="tagsDropdownMenu"></div>
+        </div>
       </div>
       <div class="notes-list" id="notesList"></div>
       <div class="sidebar-footer">
