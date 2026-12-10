@@ -7,8 +7,10 @@ marked.setOptions({ breaks: true, gfm: true });
 
 let notes = [];
 let noteLinks = [];
+let graphs = [];
 let activeNoteId = null;
 let activeTag = null;
+let activeGraphId = 'all';
 let searchQuery = '';
 let isPreviewMode = false;
 let isGraphMode = false;
@@ -34,6 +36,15 @@ const editorFieldsEl = document.getElementById('editorFields');
 const graphViewEl = document.getElementById('graphView');
 const graphCanvasEl = document.getElementById('graphCanvas');
 const graphToggleBtn = document.getElementById('graphToggleBtn');
+
+const graphSelect = document.getElementById('graphSelect');
+const newGraphBtn = document.getElementById('newGraphBtn');
+const deleteGraphBtn = document.getElementById('deleteGraphBtn');
+const graphCreatorEl = document.getElementById('graphCreator');
+const graphNameInput = document.getElementById('graphNameInput');
+const graphFilterType = document.getElementById('graphFilterType');
+const graphFilterValue = document.getElementById('graphFilterValue');
+const graphCustomNotesEl = document.getElementById('graphCustomNotes');
 
 const breadcrumbsEl = document.getElementById('breadcrumbs');
 const parentSelect = document.getElementById('parentSelect');
@@ -84,6 +95,8 @@ db.auth.onAuthStateChange((event, session) => {
     appEl.style.display = 'none';
     notes = [];
     noteLinks = [];
+    graphs = [];
+    activeGraphId = 'all';
     closeEditor();
     stopRealtime();
   }
@@ -95,6 +108,7 @@ function startRealtime() {
   realtimeChannel = db.channel('kb-sync')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => loadAllData())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'note_links' }, () => loadAllData())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'graphs' }, () => loadAllData())
     .subscribe();
 }
 
@@ -107,9 +121,10 @@ function stopRealtime() {
 
 // --- Загрузка данных ---
 async function loadAllData() {
-  const [notesRes, linksRes] = await Promise.all([
+  const [notesRes, linksRes, graphsRes] = await Promise.all([
     db.from('notes').select('*').order('is_pinned', { ascending: false }).order('updated_at', { ascending: false }),
-    db.from('note_links').select('*')
+    db.from('note_links').select('*'),
+    db.from('graphs').select('*').order('created_at', { ascending: true })
   ]);
 
   if (notesRes.error) {
@@ -120,7 +135,9 @@ async function loadAllData() {
 
   notes = notesRes.data || [];
   noteLinks = linksRes.data || [];
+  graphs = graphsRes.data || [];
 
+  renderGraphSelect();
   renderTagsFilter();
   renderSidebarTree();
 
@@ -175,7 +192,6 @@ function renderSidebarTree() {
   notesListEl.innerHTML = '';
   const q = searchQuery.toLowerCase();
 
-  // При поиске или фильтре по тегу показываем плоский список совпадений
   if (q || activeTag) {
     const filtered = notes.filter(note => {
       const noteTags = note.tags || [];
@@ -191,7 +207,6 @@ function renderSidebarTree() {
     return;
   }
 
-  // Строим дерево по parent_id
   const notesMap = new Map(notes.map(n => [n.id, n]));
   const childrenMap = new Map();
   notes.forEach(n => {
@@ -484,7 +499,6 @@ function setPreviewMode(enabled) {
 modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
 
 function renderPreview() {
-  // Заменяем [[Название]] на HTML-ссылки перед парсингом
   const withWikiLinks = (contentInput.value || '*Пустая заметка*').replace(/\[\[([^\]]+)\]\]/g, (_, name) => {
     const target = notes.find(n => (n.title || '').trim().toLowerCase() === name.trim().toLowerCase());
     const cls = target ? 'wiki-link' : 'wiki-link missing';
@@ -493,13 +507,11 @@ function renderPreview() {
 
   previewEl.innerHTML = DOMPurify.sanitize(marked.parse(withWikiLinks), { ADD_ATTR: ['data-wiki'] });
 
-  // Кликабельные чекбоксы
   previewEl.querySelectorAll('input[type="checkbox"]').forEach((cb, index) => {
     cb.removeAttribute('disabled');
     cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
   });
 
-  // Кликабельные [[Wiki-ссылки]] и обычные ссылки
   previewEl.querySelectorAll('a').forEach(a => {
     const wikiTitle = a.getAttribute('data-wiki');
     if (wikiTitle) {
@@ -571,7 +583,6 @@ const RELATION_LABELS = {
 };
 
 function renderLinksPanel(note) {
-  // Список заметок для создания новой связи
   linkTargetSelect.innerHTML = '';
   notes.filter(n => n.id !== note.id).forEach(n => {
     const opt = document.createElement('option');
@@ -582,14 +593,12 @@ function renderLinksPanel(note) {
 
   linksListEl.innerHTML = '';
 
-  // 1. Исходящие явные связи
   noteLinks.filter(l => l.source_id === note.id).forEach(l => {
     const target = notes.find(n => n.id === l.target_id);
     if (!target) return;
     appendLinkChip(RELATION_LABELS[l.relation_type] || l.relation_type, target, l.id);
   });
 
-  // 2. Входящие явные связи
   noteLinks.filter(l => l.target_id === note.id).forEach(l => {
     const source = notes.find(n => n.id === l.source_id);
     if (!source) return;
@@ -597,7 +606,6 @@ function renderLinksPanel(note) {
     appendLinkChip(`← ${revLabel}`, source, l.id);
   });
 
-  // 3. Обратные [[Wiki-ссылки]]
   const titleLower = (note.title || '').trim().toLowerCase();
   if (titleLower) {
     notes.forEach(other => {
@@ -660,7 +668,7 @@ document.getElementById('addLinkBtn').onclick = async () => {
   loadAllData();
 };
 
-// --- Интерактивный граф ---
+// --- Несколько графов и отрисовка ---
 function setGraphMode(enabled) {
   isGraphMode = enabled;
   graphToggleBtn.className = 'btn ' + (enabled ? 'btn-active' : 'btn-secondary');
@@ -673,6 +681,7 @@ function setGraphMode(enabled) {
     renderGraph();
   } else {
     graphViewEl.style.display = 'none';
+    graphCreatorEl.style.display = 'none';
     if (activeNoteId) editorFieldsEl.style.display = 'flex';
     else emptyStateEl.style.display = 'flex';
   }
@@ -681,13 +690,139 @@ function setGraphMode(enabled) {
 graphToggleBtn.onclick = () => setGraphMode(!isGraphMode);
 document.getElementById('closeGraphBtn').onclick = () => setGraphMode(false);
 
+function renderGraphSelect() {
+  if (activeGraphId !== 'all' && !graphs.some(g => String(g.id) === String(activeGraphId))) {
+    activeGraphId = 'all';
+  }
+  graphSelect.innerHTML = '<option value="all">🌐 Все заметки</option>';
+  graphs.forEach(g => {
+    const opt = document.createElement('option');
+    opt.value = g.id;
+    opt.textContent = `🕸 ${g.name}`;
+    if (String(g.id) === String(activeGraphId)) opt.selected = true;
+    graphSelect.appendChild(opt);
+  });
+  deleteGraphBtn.style.display = activeGraphId === 'all' ? 'none' : 'inline-block';
+}
+
+graphSelect.addEventListener('change', () => {
+  activeGraphId = graphSelect.value;
+  deleteGraphBtn.style.display = activeGraphId === 'all' ? 'none' : 'inline-block';
+  renderGraph();
+});
+
+function updateGraphFilterInputs() {
+  const type = graphFilterType.value;
+  graphFilterValue.innerHTML = '';
+
+  if (type === 'branch') {
+    graphFilterValue.style.display = 'block';
+    graphCustomNotesEl.style.display = 'none';
+    notes.forEach(n => {
+      const opt = document.createElement('option');
+      opt.value = n.id;
+      opt.textContent = n.title.trim() || `Заметка #${n.id}`;
+      graphFilterValue.appendChild(opt);
+    });
+  } else if (type === 'tag') {
+    graphFilterValue.style.display = 'block';
+    graphCustomNotesEl.style.display = 'none';
+    const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
+    allTags.forEach(t => {
+      const opt = document.createElement('option');
+      opt.value = t;
+      opt.textContent = '#' + t;
+      graphFilterValue.appendChild(opt);
+    });
+  } else {
+    graphFilterValue.style.display = 'none';
+    graphCustomNotesEl.style.display = 'flex';
+    graphCustomNotesEl.innerHTML = '';
+    notes.forEach(n => {
+      const label = document.createElement('label');
+      label.className = 'graph-note-check';
+      label.innerHTML = `<input type="checkbox" value="${n.id}" /> <span>${(n.title.trim() || 'Без названия')}</span>`;
+      graphCustomNotesEl.appendChild(label);
+    });
+  }
+}
+
+newGraphBtn.onclick = () => {
+  graphNameInput.value = '';
+  updateGraphFilterInputs();
+  graphCreatorEl.style.display = 'flex';
+  graphNameInput.focus();
+};
+
+graphFilterType.addEventListener('change', updateGraphFilterInputs);
+document.getElementById('cancelGraphBtn').onclick = () => { graphCreatorEl.style.display = 'none'; };
+
+document.getElementById('saveGraphBtn').onclick = async () => {
+  const name = graphNameInput.value.trim();
+  if (!name) { alert('Введи название графа'); return; }
+
+  const filter_type = graphFilterType.value;
+  let filter_value = '';
+  let note_ids = [];
+
+  if (filter_type === 'custom') {
+    note_ids = [...graphCustomNotesEl.querySelectorAll('input:checked')].map(cb => Number(cb.value));
+    if (!note_ids.length) { alert('Выбери хотя бы одну заметку'); return; }
+  } else {
+    filter_value = graphFilterValue.value;
+    if (!filter_value) { alert('Выбери ветку или тег'); return; }
+  }
+
+  const { data, error } = await db
+    .from('graphs')
+    .insert([{ name, filter_type, filter_value, note_ids }])
+    .select()
+    .single();
+
+  if (!error && data) {
+    activeGraphId = String(data.id);
+    graphCreatorEl.style.display = 'none';
+    loadAllData();
+  }
+};
+
+deleteGraphBtn.onclick = async () => {
+  if (activeGraphId === 'all') return;
+  if (!confirm('Удалить этот граф? (Сами заметки не удалятся)')) return;
+  await db.from('graphs').delete().eq('id', Number(activeGraphId));
+  activeGraphId = 'all';
+  loadAllData();
+};
+
+function getNotesForActiveGraph() {
+  if (activeGraphId === 'all') return notes;
+  const g = graphs.find(item => String(item.id) === String(activeGraphId));
+  if (!g) return notes;
+
+  if (g.filter_type === 'tag') {
+    return notes.filter(n => (n.tags || []).includes(g.filter_value));
+  }
+  if (g.filter_type === 'branch') {
+    const ids = getDescendantIds(Number(g.filter_value));
+    return notes.filter(n => ids.has(n.id));
+  }
+  if (g.filter_type === 'custom') {
+    const idSet = new Set(g.note_ids || []);
+    return notes.filter(n => idSet.has(n.id));
+  }
+  return notes;
+}
+
 function renderGraph() {
   if (typeof vis === 'undefined') {
     graphCanvasEl.innerHTML = '<div style="padding:20px;color:#ef4444;">Библиотека графа (vis-network) не загрузилась. Проверь консоль (F12).</div>';
     return;
   }
 
-  const nodesData = notes.map(n => ({
+  const visibleNotes = getNotesForActiveGraph();
+  const visibleMap = new Map(visibleNotes.map(n => [n.id, n]));
+
+  const nodesData = visibleNotes.map(n => ({
     id: n.id,
     label: (n.title.trim() || 'Без названия').slice(0, 28),
     color: {
@@ -699,18 +834,17 @@ function renderGraph() {
   }));
 
   const edgesData = [];
-  const notesMap = new Map(notes.map(n => [n.id, n]));
 
   // 1. Ветки (иерархия)
-  notes.forEach(n => {
-    if (n.parent_id && notesMap.has(n.parent_id)) {
+  visibleNotes.forEach(n => {
+    if (n.parent_id && visibleMap.has(n.parent_id)) {
       edgesData.push({ from: n.parent_id, to: n.id, color: '#6b7280', width: 2 });
     }
   });
 
   // 2. Явные зависимости
   noteLinks.forEach(l => {
-    if (notesMap.has(l.source_id) && notesMap.has(l.target_id)) {
+    if (visibleMap.has(l.source_id) && visibleMap.has(l.target_id)) {
       edgesData.push({
         from: l.source_id,
         to: l.target_id,
@@ -723,10 +857,10 @@ function renderGraph() {
   });
 
   // 3. [[Wiki-ссылки]]
-  notes.forEach(n => {
+  visibleNotes.forEach(n => {
     const matches = [...(n.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
     matches.forEach(m => {
-      const target = notes.find(t => (t.title || '').trim().toLowerCase() === m[1].trim().toLowerCase());
+      const target = visibleNotes.find(t => (t.title || '').trim().toLowerCase() === m[1].trim().toLowerCase());
       if (target && target.id !== n.id) {
         edgesData.push({ from: n.id, to: target.id, arrows: 'to', dashes: true, color: '#3b82f6' });
       }
