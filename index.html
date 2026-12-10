@@ -46,17 +46,39 @@
     </aside>
 
     <main class="editor" id="editor">
-      <!-- Режим графа -->
+    <!-- Режим графа -->
       <div class="graph-view" id="graphView" style="display: none;">
         <div class="editor-toolbar">
-          <button class="btn btn-back" id="graphBackBtn">← Список</button>
+          <div class="graph-controls">
+            <button class="btn btn-back" id="graphBackBtn">← Список</button>
+            <select id="graphSelect" class="graph-select"></select>
+            <button class="btn btn-secondary btn-sm" id="newGraphBtn">+ Граф</button>
+            <button class="btn btn-danger btn-sm" id="deleteGraphBtn" style="display: none;" title="Удалить текущий граф">🗑</button>
+          </div>
           <span class="graph-legend">
             <span class="legend-item"><i class="dot dot-tree"></i> Ветка</span>
             <span class="legend-item"><i class="dot dot-dep"></i> Зависимость</span>
             <span class="legend-item"><i class="dot dot-wiki"></i> [[Ссылка]]</span>
           </span>
-          <button class="btn btn-secondary" id="closeGraphBtn">Закрыть граф</button>
+          <button class="btn btn-secondary btn-sm" id="closeGraphBtn">Закрыть</button>
         </div>
+
+        <!-- Форма создания нового графа -->
+        <div class="graph-creator" id="graphCreator" style="display: none;">
+          <input type="text" id="graphNameInput" class="search-input" placeholder="Название графа (например: Проект А)..." />
+          <select id="graphFilterType" class="graph-select">
+            <option value="branch">По ветке (заметка + подзаметки)</option>
+            <option value="tag">По тегу</option>
+            <option value="custom">Выбрать заметки вручную</option>
+          </select>
+          <select id="graphFilterValue" class="graph-select"></select>
+          <div id="graphCustomNotes" class="graph-custom-notes" style="display: none;"></div>
+          <div class="graph-creator-actions">
+            <button class="btn btn-sm" id="saveGraphBtn">Создать граф</button>
+            <button class="btn btn-secondary btn-sm" id="cancelGraphBtn">Отмена</button>
+          </div>
+        </div>
+
         <div id="graphCanvas" class="graph-canvas"></div>
       </div>
 
