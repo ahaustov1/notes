@@ -3,408 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Мои заметки</title>
+  <title>База знаний</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#1e1e1e" />
+  <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #181818;
-      color: #e4e4e4;
-      height: 100dvh;
-      overflow: hidden;
-    }
-
-    /* Экран входа */
-    .auth-screen {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      height: 100%;
-      padding: 20px;
-    }
-    .auth-box {
-      width: 100%;
-      max-width: 340px;
-      background: #1f1f1f;
-      border: 1px solid #2e2e2e;
-      border-radius: 10px;
-      padding: 24px;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .auth-box h2 { font-size: 18px; text-align: center; margin-bottom: 4px; }
-    .auth-input {
-      background: #181818;
-      border: 1px solid #333;
-      color: #fff;
-      padding: 10px 12px;
-      border-radius: 6px;
-      font-size: 14px;
-      outline: none;
-    }
-    .auth-input:focus { border-color: #3b82f6; }
-    .auth-error { color: #ef4444; font-size: 13px; text-align: center; min-height: 18px; }
-
-    /* Основное приложение */
-    .app { display: none; height: 100%; }
-    .sidebar {
-      width: 300px;
-      border-right: 1px solid #2e2e2e;
-      display: flex;
-      flex-direction: column;
-      background: #1f1f1f;
-    }
-    .sidebar-header {
-      padding: 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid #2e2e2e;
-    }
-    .sidebar-header h1 { font-size: 16px; font-weight: 600; }
-
-    /* Поиск и фильтр по тегам */
-    .sidebar-controls {
-      padding: 10px 12px;
-      border-bottom: 1px solid #2e2e2e;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .search-input {
-      width: 100%;
-      background: #181818;
-      border: 1px solid #333;
-      color: #e4e4e4;
-      padding: 7px 10px;
-      border-radius: 6px;
-      font-size: 13px;
-      outline: none;
-    }
-    .search-input:focus { border-color: #3b82f6; }
-    .tags-filter { display: flex; flex-wrap: wrap; gap: 6px; }
-    .tag-filter-btn {
-      background: #282828;
-      color: #aaa;
-      border: 1px solid #333;
-      border-radius: 12px;
-      padding: 3px 9px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .tag-filter-btn:hover { background: #333; color: #fff; }
-    .tag-filter-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
-
-    .sidebar-footer {
-      padding: 10px 14px;
-      border-top: 1px solid #2e2e2e;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: #888;
-    }
-
-    .btn {
-      background: #3b82f6;
-      color: #fff;
-      border: none;
-      padding: 7px 12px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 14px;
-      white-space: nowrap;
-    }
-    .btn:hover { background: #2563eb; }
-    .btn-secondary { background: #2a2a2a; color: #e4e4e4; }
-    .btn-secondary:hover { background: #363636; }
-    .btn-pinned, .btn-active { background: #3b82f6; color: #fff; }
-    .btn-ghost { background: transparent; color: #aaa; padding: 5px 8px; font-size: 13px; }
-    .btn-ghost:hover { background: #2a2a2a; color: #fff; }
-    .btn-danger { background: transparent; color: #ef4444; }
-    .btn-danger:hover { background: rgba(239, 68, 68, 0.15); }
-    .btn-back { display: none; background: #2e2e2e; color: #e4e4e4; }
-
-    .notes-list { flex: 1; overflow-y: auto; }
-    .note-item {
-      padding: 12px 14px;
-      border-bottom: 1px solid #2a2a2a;
-      cursor: pointer;
-    }
-    .note-item:hover { background: #282828; }
-    .note-item.active { background: #2e3b4e; }
-    .note-item-title {
-      font-weight: 500;
-      font-size: 14px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .note-item-preview {
-      font-size: 12px;
-      color: #888;
-      margin-top: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .note-item-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-    .note-tag-badge {
-      background: #2b2b2b;
-      color: #93c5fd;
-      font-size: 11px;
-      padding: 1px 6px;
-      border-radius: 4px;
-    }
-
-    .editor {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      background: #181818;
-      min-width: 0;
-    }
-    .editor-toolbar {
-      padding: 10px 16px;
-      border-bottom: 1px solid #2e2e2e;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .toolbar-actions { display: flex; align-items: center; gap: 6px; }
-    .status { font-size: 12px; color: #888; }
-    .title-input {
-      background: transparent;
-      border: none;
-      color: #fff;
-      font-size: 22px;
-      font-weight: 600;
-      padding: 16px 20px 6px;
-      outline: none;
-    }
-    .tags-input {
-      background: transparent;
-      border: none;
-      color: #93c5fd;
-      font-size: 13px;
-      padding: 4px 20px 10px;
-      outline: none;
-    }
-    .tags-input::placeholder { color: #555; }
-
-    /* Прогресс-бар загрузки файла */
-    .upload-progress {
-      display: none;
-      flex-direction: column;
-      gap: 6px;
-      margin: 0 20px 10px;
-      padding: 8px 12px;
-      background: #222;
-      border: 1px solid #333;
-      border-radius: 6px;
-    }
-    .upload-progress.visible { display: flex; }
-    .upload-progress-header {
-      display: flex;
-      justify-content: space-between;
-      font-size: 12px;
-      color: #ccc;
-      gap: 10px;
-    }
-    .upload-progress-name {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .upload-progress-percent {
-      color: #60a5fa;
-      font-weight: 600;
-      flex-shrink: 0;
-    }
-    .upload-progress-track {
-      height: 6px;
-      background: #333;
-      border-radius: 3px;
-      overflow: hidden;
-    }
-    .upload-progress-fill {
-      height: 100%;
-      width: 0%;
-      background: #3b82f6;
-      transition: width 0.12s linear;
-    }
-
-    /* Блок вложений */
-    .attachments-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      padding: 4px 20px 10px;
-    }
-    .attachments-bar:empty { display: none; }
-    .attachment-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: #242424;
-      border: 1px solid #333;
-      border-radius: 6px;
-      padding: 5px 10px;
-      font-size: 13px;
-      max-width: 260px;
-    }
-    .attachment-link {
-      color: #93c5fd;
-      cursor: pointer;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .attachment-link:hover { text-decoration: underline; }
-    .attachment-remove {
-      background: transparent;
-      border: none;
-      color: #888;
-      cursor: pointer;
-      font-size: 15px;
-      line-height: 1;
-      padding: 0 2px;
-    }
-    .attachment-remove:hover { color: #ef4444; }
-
-    /* Панель форматирования Markdown */
-    .format-bar {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-      padding: 6px 20px;
-      border-top: 1px solid #242424;
-      border-bottom: 1px solid #242424;
-      background: #1b1b1b;
-      overflow-x: auto;
-    }
-    .fmt-btn {
-      background: transparent;
-      color: #bbb;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      padding: 4px 8px;
-      font-size: 13px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .fmt-btn:hover { background: #2a2a2a; color: #fff; border-color: #383838; }
-
-    .content-input {
-      flex: 1;
-      background: transparent;
-      border: none;
-      color: #d4d4d4;
-      font-size: 15px;
-      line-height: 1.65;
-      padding: 14px 20px 24px;
-      resize: none;
-      outline: none;
-      font-family: inherit;
-    }
-
-    /* Просмотр Markdown */
-    .markdown-preview {
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px 20px 30px;
-      color: #d4d4d4;
-      font-size: 15px;
-      line-height: 1.65;
-      display: none;
-    }
-    .markdown-preview h1, .markdown-preview h2, .markdown-preview h3 {
-      color: #fff;
-      margin: 16px 0 8px;
-      line-height: 1.3;
-    }
-    .markdown-preview h1 { font-size: 22px; border-bottom: 1px solid #2e2e2e; padding-bottom: 6px; }
-    .markdown-preview h2 { font-size: 18px; }
-    .markdown-preview h3 { font-size: 16px; }
-    .markdown-preview p { margin-bottom: 10px; }
-    .markdown-preview ul, .markdown-preview ol { margin: 8px 0 12px 22px; }
-    .markdown-preview li { margin-bottom: 4px; }
-    .markdown-preview li:has(> input[type="checkbox"]) {
-      list-style: none;
-      margin-left: -20px;
-      display: flex;
-      align-items: flex-start;
-      gap: 8px;
-    }
-    .markdown-preview input[type="checkbox"] {
-      margin-top: 4px;
-      width: 16px;
-      height: 16px;
-      accent-color: #3b82f6;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .markdown-preview code {
-      background: #262626;
-      color: #f472b6;
-      padding: 2px 5px;
-      border-radius: 4px;
-      font-family: Consolas, Monaco, monospace;
-      font-size: 13px;
-    }
-    .markdown-preview pre {
-      background: #121212;
-      border: 1px solid #2e2e2e;
-      border-radius: 6px;
-      padding: 12px;
-      overflow-x: auto;
-      margin: 10px 0;
-    }
-    .markdown-preview pre code {
-      background: transparent;
-      color: #e4e4e4;
-      padding: 0;
-    }
-    .markdown-preview blockquote {
-      border-left: 3px solid #3b82f6;
-      padding-left: 12px;
-      color: #999;
-      margin: 10px 0;
-    }
-    .markdown-preview a { color: #60a5fa; }
-    .markdown-preview hr { border: none; border-top: 1px solid #2e2e2e; margin: 14px 0; }
-
-    .empty-state {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #666;
-      font-size: 15px;
-    }
-
-    @media (max-width: 700px) {
-      .sidebar { width: 100%; }
-      .editor { display: none; width: 100%; }
-      .app.mobile-edit .sidebar { display: none; }
-      .app.mobile-edit .editor { display: flex; }
-      .btn-back { display: inline-block; }
-    }
-  </style>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
 </head>
 <body>
   <!-- Экран авторизации -->
   <div class="auth-screen" id="authScreen">
     <form class="auth-box" id="loginForm">
-      <h2>Вход в заметки</h2>
+      <h2>Вход в базу знаний</h2>
       <input type="email" class="auth-input" id="emailInput" placeholder="Email" required />
       <input type="password" class="auth-input" id="passwordInput" placeholder="Пароль" required />
       <button type="submit" class="btn" id="loginBtn">Войти</button>
@@ -416,11 +28,14 @@
   <div class="app" id="app">
     <aside class="sidebar">
       <div class="sidebar-header">
-        <h1>Заметки</h1>
-        <button class="btn" id="newNoteBtn">+ Новая</button>
+        <h1>База знаний</h1>
+        <div class="header-actions">
+          <button class="btn btn-secondary" id="graphToggleBtn" title="Карта связей">🕸 Граф</button>
+          <button class="btn" id="newNoteBtn" title="Создать в корне">+ Новая</button>
+        </div>
       </div>
       <div class="sidebar-controls">
-        <input type="search" class="search-input" id="searchInput" placeholder="Поиск по заметкам..." />
+        <input type="search" class="search-input" id="searchInput" placeholder="Поиск по заметкам и тегам..." />
         <div class="tags-filter" id="tagsFilter"></div>
       </div>
       <div class="notes-list" id="notesList"></div>
@@ -431,12 +46,30 @@
     </aside>
 
     <main class="editor" id="editor">
-      <div class="empty-state" id="emptyState">Выбери заметку или создай новую</div>
+      <!-- Режим графа -->
+      <div class="graph-view" id="graphView" style="display: none;">
+        <div class="editor-toolbar">
+          <button class="btn btn-back" id="graphBackBtn">← Список</button>
+          <span class="graph-legend">
+            <span class="legend-item"><i class="dot dot-tree"></i> Ветка</span>
+            <span class="legend-item"><i class="dot dot-dep"></i> Зависимость</span>
+            <span class="legend-item"><i class="dot dot-wiki"></i> [[Ссылка]]</span>
+          </span>
+          <button class="btn btn-secondary" id="closeGraphBtn">Закрыть граф</button>
+        </div>
+        <div id="graphCanvas" class="graph-canvas"></div>
+      </div>
+
+      <!-- Пустое состояние -->
+      <div class="empty-state" id="emptyState">Выбери заметку, создай новую или открой 🕸 Граф</div>
+
+      <!-- Редактор заметки -->
       <div id="editorFields" style="display: none; flex-direction: column; height: 100%;">
         <div class="editor-toolbar">
           <button class="btn btn-back" id="backBtn">← Список</button>
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
+            <button class="btn btn-secondary" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
             <button class="btn btn-secondary" id="modeToggleBtn" title="Переключить просмотр Markdown">👁 Просмотр</button>
             <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
@@ -444,6 +77,16 @@
             <button class="btn btn-danger" id="deleteBtn">Удалить</button>
           </div>
         </div>
+
+        <!-- Хлебные крошки и выбор родительской ветки -->
+        <div class="meta-bar">
+          <div class="breadcrumbs" id="breadcrumbs"></div>
+          <label class="parent-picker">
+            <span>Ветка:</span>
+            <select id="parentSelect"></select>
+          </label>
+        </div>
+
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
         <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
 
@@ -466,564 +109,32 @@
           <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
           <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
           <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
+          <button class="fmt-btn" data-fmt="wikilink" title="Ссылка на другую заметку">[[Ссылка]]</button>
         </div>
 
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки (поддерживается Markdown и чеклисты - [ ])..."></textarea>
+        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Используй [[Название заметки]] для перекрёстных ссылок."></textarea>
         <div class="markdown-preview" id="markdownPreview"></div>
+
+        <!-- Панель связей и зависимостей -->
+        <div class="links-panel" id="linksPanel">
+          <div class="links-panel-header">
+            <span>Связи и зависимости</span>
+            <div class="add-link-form">
+              <select id="linkTypeSelect">
+                <option value="depends_on">Зависит от</option>
+                <option value="blocks">Блокирует</option>
+                <option value="related">Связано с</option>
+              </select>
+              <select id="linkTargetSelect"></select>
+              <button class="btn btn-secondary btn-sm" id="addLinkBtn">+ Связать</button>
+            </div>
+          </div>
+          <div class="links-list" id="linksList"></div>
+        </div>
       </div>
     </main>
   </div>
 
-  <script>
-    const SUPABASE_URL = 'https://vvlfstpwmdormjroiwhu.supabase.co';
-    const SUPABASE_KEY = 'sb_publishable_Xl_KFIYF5d3O5b2gDv4r3g_7pqOrU3X';
-    const BUCKET = 'note-files';
-
-    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-    marked.setOptions({ breaks: true, gfm: true });
-
-    let notes = [];
-    let activeNoteId = null;
-    let activeTag = null;
-    let searchQuery = '';
-    let isPreviewMode = false;
-    let saveTimer = null;
-    let realtimeChannel = null;
-
-    const authScreenEl = document.getElementById('authScreen');
-    const loginForm = document.getElementById('loginForm');
-    const emailInput = document.getElementById('emailInput');
-    const passwordInput = document.getElementById('passwordInput');
-    const authErrorEl = document.getElementById('authError');
-    const userEmailEl = document.getElementById('userEmail');
-
-    const appEl = document.getElementById('app');
-    const searchInput = document.getElementById('searchInput');
-    const tagsFilterEl = document.getElementById('tagsFilter');
-    const notesListEl = document.getElementById('notesList');
-    const emptyStateEl = document.getElementById('emptyState');
-    const editorFieldsEl = document.getElementById('editorFields');
-    const titleInput = document.getElementById('noteTitle');
-    const tagsInput = document.getElementById('noteTags');
-    const contentInput = document.getElementById('noteContent');
-    const formatBarEl = document.getElementById('formatBar');
-    const previewEl = document.getElementById('markdownPreview');
-    const modeToggleBtn = document.getElementById('modeToggleBtn');
-    const attachmentsBarEl = document.getElementById('attachmentsBar');
-    const fileInput = document.getElementById('fileInput');
-    const pinBtn = document.getElementById('pinBtn');
-    const statusEl = document.getElementById('status');
-
-    const uploadProgressEl = document.getElementById('uploadProgress');
-    const uploadProgressNameEl = document.getElementById('uploadProgressName');
-    const uploadProgressPercentEl = document.getElementById('uploadProgressPercent');
-    const uploadProgressFillEl = document.getElementById('uploadProgressFill');
-
-    // Вход
-    loginForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      authErrorEl.textContent = '';
-      const { error } = await db.auth.signInWithPassword({
-        email: emailInput.value.trim(),
-        password: passwordInput.value
-      });
-      if (error) authErrorEl.textContent = 'Неверный email или пароль';
-    });
-
-    // Выход
-    document.getElementById('logoutBtn').onclick = async () => {
-      await db.auth.signOut();
-    };
-
-    db.auth.onAuthStateChange((event, session) => {
-      if (session) {
-        authScreenEl.style.display = 'none';
-        appEl.style.display = 'flex';
-        userEmailEl.textContent = session.user.email;
-        loadNotes();
-        startRealtime();
-      } else {
-        authScreenEl.style.display = 'flex';
-        appEl.style.display = 'none';
-        notes = [];
-        closeEditor();
-        stopRealtime();
-      }
-    });
-
-    function startRealtime() {
-      if (realtimeChannel) return;
-      realtimeChannel = db.channel('notes-sync')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => {
-          loadNotes();
-        })
-        .subscribe();
-    }
-
-    function stopRealtime() {
-      if (realtimeChannel) {
-        db.removeChannel(realtimeChannel);
-        realtimeChannel = null;
-      }
-    }
-
-    async function loadNotes() {
-      const { data, error } = await db
-        .from('notes')
-        .select('*')
-        .order('is_pinned', { ascending: false })
-        .order('updated_at', { ascending: false });
-
-      if (error) {
-        statusEl.textContent = 'Ошибка загрузки';
-        console.error(error);
-        return;
-      }
-      notes = data || [];
-      renderTagsFilter();
-      renderList();
-
-      if (activeNoteId) {
-        const current = notes.find(n => n.id === activeNoteId);
-        if (!current) {
-          closeEditor();
-        } else {
-          updatePinButton(current.is_pinned);
-          renderAttachments(current.attachments || []);
-          const isEditing = [titleInput, tagsInput, contentInput].includes(document.activeElement);
-          if (!isEditing) {
-            titleInput.value = current.title || '';
-            tagsInput.value = (current.tags || []).join(', ');
-            contentInput.value = current.content || '';
-            if (isPreviewMode) renderPreview();
-          }
-        }
-      }
-    }
-
-    // Переключение Редактор / Просмотр
-    function setPreviewMode(enabled) {
-      isPreviewMode = enabled;
-      if (isPreviewMode) {
-        contentInput.style.display = 'none';
-        formatBarEl.style.display = 'none';
-        previewEl.style.display = 'block';
-        modeToggleBtn.textContent = '✏️ Редактор';
-        modeToggleBtn.className = 'btn btn-active';
-        renderPreview();
-      } else {
-        contentInput.style.display = 'block';
-        formatBarEl.style.display = 'flex';
-        previewEl.style.display = 'none';
-        modeToggleBtn.textContent = '👁 Просмотр';
-        modeToggleBtn.className = 'btn btn-secondary';
-      }
-    }
-
-    modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
-
-    function renderPreview() {
-      const rawHtml = marked.parse(contentInput.value || '*Пустая заметка*');
-      previewEl.innerHTML = DOMPurify.sanitize(rawHtml);
-
-      const checkboxes = previewEl.querySelectorAll('input[type="checkbox"]');
-      checkboxes.forEach((cb, index) => {
-        cb.removeAttribute('disabled');
-        cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
-      });
-
-      previewEl.querySelectorAll('a').forEach(a => {
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-      });
-    }
-
-    function toggleCheckboxInMarkdown(targetIndex, isChecked) {
-      let currentIndex = 0;
-      const updatedText = contentInput.value.replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (match, p1, p2, p3) => {
-        if (currentIndex++ === targetIndex) {
-          return `${p1}${isChecked ? 'x' : ' '}${p3}`;
-        }
-        return match;
-      });
-      contentInput.value = updatedText;
-      scheduleSave();
-    }
-
-    formatBarEl.addEventListener('click', (e) => {
-      const btn = e.target.closest('.fmt-btn');
-      if (!btn) return;
-      const type = btn.dataset.fmt;
-      const start = contentInput.selectionStart;
-      const end = contentInput.selectionEnd;
-      const text = contentInput.value;
-      const selected = text.slice(start, end);
-
-      let replacement = '';
-      let cursorOffset = 0;
-
-      if (type === 'bold') {
-        replacement = `**${selected || 'текст'}**`;
-        cursorOffset = selected ? replacement.length : 2;
-      } else if (type === 'italic') {
-        replacement = `*${selected || 'текст'}*`;
-        cursorOffset = selected ? replacement.length : 1;
-      } else if (type === 'heading') {
-        replacement = `\n## ${selected || 'Заголовок'}\n`;
-        cursorOffset = replacement.length;
-      } else if (type === 'checklist') {
-        const prefix = start > 0 && text[start - 1] !== '\n' ? '\n' : '';
-        replacement = `${prefix}- [ ] ${selected}`;
-        cursorOffset = replacement.length;
-      } else if (type === 'list') {
-        const prefix = start > 0 && text[start - 1] !== '\n' ? '\n' : '';
-        replacement = `${prefix}- ${selected}`;
-        cursorOffset = replacement.length;
-      } else if (type === 'code') {
-        replacement = `\n\`\`\`\n${selected || 'код'}\n\`\`\`\n`;
-        cursorOffset = selected ? replacement.length : 5;
-      }
-
-      contentInput.setRangeText(replacement, start, end, 'end');
-      contentInput.focus();
-      if (!selected && (type === 'bold' || type === 'italic')) {
-        contentInput.setSelectionRange(start + cursorOffset, start + replacement.length - cursorOffset);
-      }
-      scheduleSave();
-    });
-
-    function renderTagsFilter() {
-      const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
-      if (activeTag && !allTags.includes(activeTag)) activeTag = null;
-
-      tagsFilterEl.innerHTML = '';
-      if (!allTags.length) return;
-
-      const allBtn = document.createElement('button');
-      allBtn.className = 'tag-filter-btn' + (activeTag === null ? ' active' : '');
-      allBtn.textContent = 'Все';
-      allBtn.onclick = () => { activeTag = null; renderTagsFilter(); renderList(); };
-      tagsFilterEl.appendChild(allBtn);
-
-      allTags.forEach(tag => {
-        const btn = document.createElement('button');
-        btn.className = 'tag-filter-btn' + (activeTag === tag ? ' active' : '');
-        btn.textContent = '#' + tag;
-        btn.onclick = () => { activeTag = tag; renderTagsFilter(); renderList(); };
-        tagsFilterEl.appendChild(btn);
-      });
-    }
-
-    function renderList() {
-      notesListEl.innerHTML = '';
-      const q = searchQuery.toLowerCase();
-
-      const filtered = notes.filter(note => {
-        const noteTags = note.tags || [];
-        if (activeTag && !noteTags.includes(activeTag)) return false;
-        if (!q) return true;
-        return (
-          (note.title || '').toLowerCase().includes(q) ||
-          (note.content || '').toLowerCase().includes(q) ||
-          noteTags.some(t => t.toLowerCase().includes(q))
-        );
-      });
-
-      filtered.forEach(note => {
-        const item = document.createElement('div');
-        item.className = 'note-item' + (note.id === activeNoteId ? ' active' : '');
-
-        const count = (note.attachments || []).length;
-        const pinPrefix = note.is_pinned ? '📌 ' : '';
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'note-item-title';
-        titleDiv.textContent = pinPrefix + (note.title.trim() || 'Без названия') + (count ? ` 📎${count}` : '');
-
-        const previewDiv = document.createElement('div');
-        previewDiv.className = 'note-item-preview';
-        previewDiv.textContent = note.content.trim() || 'Пустая заметка';
-
-        item.appendChild(titleDiv);
-        item.appendChild(previewDiv);
-
-        if ((note.tags || []).length) {
-          const tagsDiv = document.createElement('div');
-          tagsDiv.className = 'note-item-tags';
-          note.tags.forEach(t => {
-            const badge = document.createElement('span');
-            badge.className = 'note-tag-badge';
-            badge.textContent = '#' + t;
-            tagsDiv.appendChild(badge);
-          });
-          item.appendChild(tagsDiv);
-        }
-
-        item.onclick = () => selectNote(note.id);
-        notesListEl.appendChild(item);
-      });
-    }
-
-    searchInput.addEventListener('input', () => {
-      searchQuery = searchInput.value.trim();
-      renderList();
-    });
-
-    function updatePinButton(isPinned) {
-      pinBtn.className = 'btn ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
-      pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
-    }
-
-    pinBtn.onclick = async () => {
-      if (!activeNoteId) return;
-      const current = notes.find(n => n.id === activeNoteId);
-      if (!current) return;
-
-      const nextPinned = !current.is_pinned;
-      updatePinButton(nextPinned);
-      statusEl.textContent = 'Сохранение...';
-
-      const { error } = await db
-        .from('notes')
-        .update({ is_pinned: nextPinned })
-        .eq('id', activeNoteId);
-
-      statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
-      loadNotes();
-    };
-
-    function renderAttachments(attachments) {
-      attachmentsBarEl.innerHTML = '';
-      attachments.forEach(att => {
-        const chip = document.createElement('div');
-        chip.className = 'attachment-chip';
-
-        const link = document.createElement('span');
-        link.className = 'attachment-link';
-        link.textContent = `📎 ${att.name}`;
-        link.title = att.name;
-        link.onclick = () => openAttachment(att);
-
-        const removeBtn = document.createElement('button');
-        removeBtn.className = 'attachment-remove';
-        removeBtn.textContent = '×';
-        removeBtn.title = 'Удалить файл';
-        removeBtn.onclick = () => removeAttachment(att);
-
-        chip.appendChild(link);
-        chip.appendChild(removeBtn);
-        attachmentsBarEl.appendChild(chip);
-      });
-    }
-
-    async function openAttachment(att) {
-      statusEl.textContent = 'Открытие файла...';
-      const { data, error } = await db.storage.from(BUCKET).createSignedUrl(att.path, 60);
-      statusEl.textContent = 'Сохранено';
-      if (error) {
-        alert('Не удалось открыть файл');
-        console.error(error);
-        return;
-      }
-      window.open(data.signedUrl, '_blank');
-    }
-
-    async function removeAttachment(att) {
-      if (!activeNoteId) return;
-      statusEl.textContent = 'Удаление файла...';
-      await db.storage.from(BUCKET).remove([att.path]);
-
-      const current = notes.find(n => n.id === activeNoteId);
-      const updated = (current?.attachments || []).filter(a => a.path !== att.path);
-
-      const { error } = await db
-        .from('notes')
-        .update({ attachments: updated, updated_at: new Date().toISOString() })
-        .eq('id', activeNoteId);
-
-      statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
-      loadNotes();
-    }
-
-    // Загрузка файла через XMLHttpRequest с отслеживанием процентов
-    function uploadFileWithProgress(safePath, file, accessToken, onProgress) {
-      return new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        const url = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${safePath}`;
-
-        xhr.open('POST', url, true);
-        xhr.setRequestHeader('apikey', SUPABASE_KEY);
-        xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
-        xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-        xhr.setRequestHeader('x-upsert', 'false');
-
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            const percent = Math.round((e.loaded / e.total) * 100);
-            onProgress(percent);
-          }
-        };
-
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            onProgress(100);
-            resolve();
-          } else {
-            reject(new Error(`Ошибка ${xhr.status}: ${xhr.responseText}`));
-          }
-        };
-
-        xhr.onerror = () => reject(new Error('Ошибка сети при загрузке файла'));
-        xhr.send(file);
-      });
-    }
-
-    document.getElementById('attachBtn').onclick = () => fileInput.click();
-
-    fileInput.addEventListener('change', async () => {
-      if (!activeNoteId || !fileInput.files.length) return;
-
-      const { data: { session } } = await db.auth.getSession();
-      if (!session) return;
-
-      const current = notes.find(n => n.id === activeNoteId);
-      const updated = [...(current?.attachments || [])];
-      const files = Array.from(fileInput.files);
-
-      uploadProgressEl.classList.add('visible');
-
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const ext = file.name.includes('.') ? '.' + file.name.split('.').pop() : '';
-        const safePath = `${activeNoteId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`;
-
-        const label = files.length > 1
-          ? `Загрузка (${i + 1}/${files.length}): ${file.name}`
-          : `Загрузка: ${file.name}`;
-
-        uploadProgressNameEl.textContent = label;
-        uploadProgressPercentEl.textContent = '0%';
-        uploadProgressFillEl.style.width = '0%';
-        statusEl.textContent = 'Загрузка 0%...';
-
-        try {
-          await uploadFileWithProgress(safePath, file, session.access_token, (percent) => {
-            uploadProgressPercentEl.textContent = `${percent}%`;
-            uploadProgressFillEl.style.width = `${percent}%`;
-            statusEl.textContent = `Загрузка ${percent}%...`;
-          });
-          updated.push({ name: file.name, path: safePath, size: file.size });
-        } catch (err) {
-          console.error(err);
-          statusEl.textContent = 'Ошибка загрузки';
-        }
-      }
-
-      fileInput.value = '';
-      uploadProgressEl.classList.remove('visible');
-
-      const { error } = await db
-        .from('notes')
-        .update({ attachments: updated, updated_at: new Date().toISOString() })
-        .eq('id', activeNoteId);
-
-      statusEl.textContent = error ? 'Ошибка сохранения' : 'Сохранено';
-      loadNotes();
-    });
-
-    function selectNote(id) {
-      activeNoteId = id;
-      const note = notes.find(n => n.id === id);
-      if (!note) return;
-
-      emptyStateEl.style.display = 'none';
-      editorFieldsEl.style.display = 'flex';
-      titleInput.value = note.title || '';
-      tagsInput.value = (note.tags || []).join(', ');
-      contentInput.value = note.content || '';
-      updatePinButton(note.is_pinned);
-      renderAttachments(note.attachments || []);
-      if (isPreviewMode) renderPreview();
-      statusEl.textContent = 'Сохранено';
-      appEl.classList.add('mobile-edit');
-      renderList();
-    }
-
-    function closeEditor() {
-      activeNoteId = null;
-      emptyStateEl.style.display = 'flex';
-      editorFieldsEl.style.display = 'none';
-      appEl.classList.remove('mobile-edit');
-      renderList();
-    }
-
-    document.getElementById('newNoteBtn').onclick = async () => {
-      const initialTags = activeTag ? [activeTag] : [];
-      const { data, error } = await db
-        .from('notes')
-        .insert([{ title: '', content: '', attachments: [], is_pinned: false, tags: initialTags }])
-        .select()
-        .single();
-
-      if (!error && data) {
-        notes.unshift(data);
-        renderTagsFilter();
-        setPreviewMode(false);
-        selectNote(data.id);
-        titleInput.focus();
-      }
-    };
-
-    function parseTags(str) {
-      return [...new Set(
-        str.split(',')
-          .map(t => t.trim().replace(/^#/, ''))
-          .filter(Boolean)
-      )];
-    }
-
-    function scheduleSave() {
-      if (!activeNoteId) return;
-      statusEl.textContent = 'Сохранение...';
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(async () => {
-        const parsedTags = parseTags(tagsInput.value);
-        const { error } = await db
-          .from('notes')
-          .update({
-            title: titleInput.value,
-            tags: parsedTags,
-            content: contentInput.value,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', activeNoteId);
-
-        statusEl.textContent = error ? 'Ошибка сохранения' : 'Сохранено';
-      }, 500);
-    }
-
-    titleInput.addEventListener('input', scheduleSave);
-    tagsInput.addEventListener('input', scheduleSave);
-    contentInput.addEventListener('input', scheduleSave);
-
-    document.getElementById('deleteBtn').onclick = async () => {
-      if (!activeNoteId) return;
-      const current = notes.find(n => n.id === activeNoteId);
-      const paths = (current?.attachments || []).map(a => a.path);
-      if (paths.length) {
-        await db.storage.from(BUCKET).remove(paths);
-      }
-      await db.from('notes').delete().eq('id', activeNoteId);
-      closeEditor();
-      loadNotes();
-    };
-
-    document.getElementById('backBtn').onclick = () => {
-      appEl.classList.remove('mobile-edit');
-    };
-
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js');
-    }
-  </script>
+  <script src="app.js"></script>
 </body>
 </html>
