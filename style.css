@@ -78,18 +78,93 @@ body {
   outline: none;
 }
 .search-input:focus { border-color: #3b82f6; }
-.tags-filter { display: flex; flex-wrap: wrap; gap: 5px; }
-.tag-filter-btn {
-  background: #282828;
-  color: #aaa;
+
+/* Выпадающий список тегов с галочками */
+.tags-dropdown {
+  position: relative;
+  width: 100%;
+}
+.tags-dropdown-btn {
+  width: 100%;
+  background: #181818;
   border: 1px solid #333;
-  border-radius: 12px;
-  padding: 2px 8px;
-  font-size: 11px;
+  color: #ccc;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.tags-dropdown-btn:hover { border-color: #444; color: #fff; }
+.tags-dropdown.has-selection .tags-dropdown-btn {
+  border-color: #3b82f6;
+  color: #93c5fd;
+}
+#tagsDropdownLabel {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tags-dropdown-arrow {
+  font-size: 10px;
+  color: #777;
+  flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.tags-dropdown.open .tags-dropdown-arrow { transform: rotate(180deg); }
+.tags-dropdown-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: #242424;
+  border: 1px solid #383838;
+  border-radius: 6px;
+  padding: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 50;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  flex-direction: column;
+  gap: 2px;
+}
+.tags-dropdown.open .tags-dropdown-menu { display: flex; }
+.tag-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #ddd;
+  cursor: pointer;
+  user-select: none;
+}
+.tag-dropdown-item:hover { background: #303030; }
+.tag-dropdown-item input[type="checkbox"] {
+  accent-color: #3b82f6;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.tags-dropdown-clear {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #333;
+  color: #93c5fd;
+  font-size: 12px;
+  text-align: left;
+  padding: 4px 8px 7px;
+  margin-bottom: 3px;
   cursor: pointer;
 }
-.tag-filter-btn:hover { background: #333; color: #fff; }
-.tag-filter-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
+.tags-dropdown-clear:hover { color: #fff; }
 
 .sidebar-footer {
   padding: 10px 14px;
