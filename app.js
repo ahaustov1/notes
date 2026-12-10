@@ -50,6 +50,7 @@ const breadcrumbsEl = document.getElementById('breadcrumbs');
 const parentSelect = document.getElementById('parentSelect');
 const titleInput = document.getElementById('noteTitle');
 const tagsInput = document.getElementById('noteTags');
+const noteGraphsBarEl = document.getElementById('noteGraphsBar');
 const contentInput = document.getElementById('noteContent');
 const formatBarEl = document.getElementById('formatBar');
 const previewEl = document.getElementById('markdownPreview');
@@ -153,6 +154,7 @@ async function loadAllData() {
       renderParentSelect(current);
       renderAttachments(current.attachments || []);
       renderLinksPanel(current);
+      renderNoteGraphsBar(current);
       const isEditing = [titleInput, tagsInput, contentInput].includes(document.activeElement);
       if (!isEditing) {
         titleInput.value = current.title || '';
@@ -403,6 +405,7 @@ function selectNote(id) {
   renderParentSelect(note);
   renderAttachments(note.attachments || []);
   renderLinksPanel(note);
+  renderNoteGraphsBar(note);
   if (isPreviewMode) renderPreview();
   statusEl.textContent = 'Сохранено';
   appEl.classList.add('mobile-edit');
@@ -668,7 +671,7 @@ document.getElementById('addLinkBtn').onclick = async () => {
   loadAllData();
 };
 
-// --- Несколько графов и отрисовка ---
+// --- Несколько графов, привязка из редактора и отрисовка ---
 function setGraphMode(enabled) {
   isGraphMode = enabled;
   graphToggleBtn.className = 'btn ' + (enabled ? 'btn-active' : 'btn-secondary');
@@ -794,23 +797,70 @@ deleteGraphBtn.onclick = async () => {
   loadAllData();
 };
 
+function isNoteMatchedByGraphFilter(graph, note) {
+  if (graph.filter_type === 'tag') {
+    return (note.tags || []).includes(graph.filter_value);
+  }
+  if (graph.filter_type === 'branch') {
+    return getDescendantIds(Number(graph.filter_value)).has(note.id);
+  }
+  return false;
+}
+
+function renderNoteGraphsBar(note) {
+  noteGraphsBarEl.innerHTML = '';
+  if (!graphs.length) return;
+
+  const label = document.createElement('span');
+  label.className = 'note-graphs-label';
+  label.textContent = 'Графы:';
+  noteGraphsBarEl.appendChild(label);
+
+  graphs.forEach(g => {
+    const manualIds = (g.note_ids || []).map(Number);
+    const isManual = manualIds.includes(note.id);
+    const isAuto = isNoteMatchedByGraphFilter(g, note);
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'note-graph-chip' + (isManual ? ' active' : (isAuto ? ' auto' : ''));
+    chip.textContent = `🕸 ${g.name}`;
+    chip.title = isManual
+      ? 'Убрать из графа'
+      : (isAuto ? 'Входит автоматически по тегу/ветке (клик — закрепить вручную)' : 'Добавить в граф');
+
+    chip.onclick = () => toggleNoteInGraph(g.id, note.id);
+    noteGraphsBarEl.appendChild(chip);
+  });
+}
+
+async function toggleNoteInGraph(graphId, noteId) {
+  const g = graphs.find(item => item.id === graphId);
+  if (!g) return;
+
+  const currentIds = (g.note_ids || []).map(Number);
+  const exists = currentIds.includes(noteId);
+  const nextIds = exists
+    ? currentIds.filter(id => id !== noteId)
+    : [...currentIds, noteId];
+
+  statusEl.textContent = 'Сохранение...';
+  const { error } = await db
+    .from('graphs')
+    .update({ note_ids: nextIds })
+    .eq('id', graphId);
+
+  statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
+  if (!error) loadAllData();
+}
+
 function getNotesForActiveGraph() {
   if (activeGraphId === 'all') return notes;
   const g = graphs.find(item => String(item.id) === String(activeGraphId));
   if (!g) return notes;
 
-  if (g.filter_type === 'tag') {
-    return notes.filter(n => (n.tags || []).includes(g.filter_value));
-  }
-  if (g.filter_type === 'branch') {
-    const ids = getDescendantIds(Number(g.filter_value));
-    return notes.filter(n => ids.has(n.id));
-  }
-  if (g.filter_type === 'custom') {
-    const idSet = new Set(g.note_ids || []);
-    return notes.filter(n => idSet.has(n.id));
-  }
-  return notes;
+  const manualSet = new Set((g.note_ids || []).map(Number));
+  return notes.filter(n => manualSet.has(n.id) || isNoteMatchedByGraphFilter(g, n));
 }
 
 function renderGraph() {
