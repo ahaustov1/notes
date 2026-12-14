@@ -532,7 +532,7 @@ body {
   border-radius: 6px;
 }
 
-/* Окно выбора заметки для <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> */
+/* Окно выбора заметки для [[Wiki-ссылки]] */
 .picker-modal {
   position: fixed;
   inset: 0;
