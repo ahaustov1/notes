@@ -556,7 +556,7 @@ titleInput.addEventListener('input', scheduleSave);
 tagsInput.addEventListener('input', scheduleSave);
 contentInput.addEventListener('input', () => {
   scheduleSave();
-  // Если пользователь только что ввёл "<a href="#" class="wiki-link missing" data-wiki="&quot;, открываем окно выбора заметки
+  // Если пользователь только что ввёл "[[", открываем окно выбора заметки
   const pos = contentInput.selectionStart;
   if (pos >= 2 && contentInput.value.slice(pos - 2, pos) === '[[') {
     openWikiPicker(true);
@@ -579,30 +579,7 @@ pinBtn.onclick = async () => {
   loadAllData();
 };
 
-// --- Парсинг [[Wiki-ссылок">", открываем окно выбора заметки
-  const pos = contentInput.selectionStart;
-  if (pos >= 2 && contentInput.value.slice(pos - 2, pos) === '[[') {
-    openWikiPicker(true);
-  }
-});
-
-// --- Закрепление ---
-function updatePinButton(isPinned) {
-  pinBtn.className = 'btn ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
-  pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
-}
-
-pinBtn.onclick = async () => {
-  if (!activeNoteId) return;
-  const current = notes.find(n => n.id === activeNoteId);
-  if (!current) return;
-  const nextPinned = !current.is_pinned;
-  updatePinButton(nextPinned);
-  await db.from('notes').update({ is_pinned: nextPinned }).eq('id', activeNoteId);
-  loadAllData();
-};
-
-// --- Парсинг [[Wiki-ссылок</a> (поддержка <a href="#" class="wiki-link missing" data-wiki="Название|id:123">Название|id:123</a> и старых <a href="#" class="wiki-link missing" data-wiki="Название">Название</a>) ---
+// --- Парсинг [[Wiki-ссылок]] (поддержка [[Название|id:123]] и старых [[Название]]) ---
 function parseWikiToken(rawInner) {
   const idMatch = rawInner.match(/^(.*?)\|id:(\d+)$/);
   if (idMatch) {
@@ -619,7 +596,7 @@ function resolveWikiTarget(token) {
   return notes.find(n => (n.title || '').trim().toLowerCase() === token.label.toLowerCase()) || null;
 }
 
-// --- Окно выбора заметки для <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> ---
+// --- Окно выбора заметки для [[Wiki-ссылки]] ---
 function openWikiPicker(replaceBrackets = false) {
   wikiReplaceOpenBrackets = replaceBrackets;
   wikiPickerSearch.value = '';
@@ -661,7 +638,7 @@ function renderWikiPickerList() {
         ? start - 2
         : start;
       const safeTitle = title.replace(/[\[\]|]/g, '');
-      contentInput.setRangeText(`<a href="#" class="wiki-link missing" data-wiki="${safeTitle}|id:${n.id}">${safeTitle}|id:${n.id}</a>`, insertStart, end, 'end');
+      contentInput.setRangeText(`[[${safeTitle}|id:${n.id}]]`, insertStart, end, 'end');
       closeWikiPicker();
       scheduleSave();
     };
@@ -673,7 +650,7 @@ wikiPickerSearch.addEventListener('input', renderWikiPickerList);
 document.getElementById('wikiPickerCloseBtn').onclick = closeWikiPicker;
 wikiPickerModal.addEventListener('click', (e) => { if (e.target === wikiPickerModal) closeWikiPicker(); });
 
-// --- Markdown, чеклисты, картинки в тексте и <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> ---
+// --- Markdown, чеклисты, картинки в тексте и [[Wiki-ссылки]] ---
 function setPreviewMode(enabled) {
   isPreviewMode = enabled;
   if (isPreviewMode) {
@@ -704,7 +681,7 @@ async function renderPreview() {
     return `<img alt="${safeAlt}" data-att-path="${safePath}" src="" />`;
   });
 
-  // 2. <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a>
+  // 2. [[Wiki-ссылки]]
   md = md.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => {
     const token = parseWikiToken(inner);
     const target = resolveWikiTarget(token);
@@ -734,7 +711,7 @@ async function renderPreview() {
     cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
   });
 
-  // Кликабельные <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> и обычные ссылки
+  // Кликабельные [[Wiki-ссылки]] и обычные ссылки
   previewEl.querySelectorAll('a').forEach(a => {
     const wikiId = a.getAttribute('data-wiki-id');
     const wikiTitle = a.getAttribute('data-wiki');
@@ -835,7 +812,7 @@ function renderLinksPanel(note) {
     appendLinkChip(`← ${revLabel}`, source, l.id);
   });
 
-  // Обратные <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> (по ID и по названию)
+  // Обратные [[Wiki-ссылки]] (по ID и по названию)
   notes.forEach(other => {
     if (other.id === note.id) return;
     const matches = [...(other.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
@@ -1152,7 +1129,7 @@ function renderGraph() {
     }
   });
 
-  // 3. <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a>
+  // 3. [[Wiki-ссылки]]
   visibleNotes.forEach(n => {
     const matches = [...(n.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
     matches.forEach((m, idx) => {
