@@ -76,7 +76,7 @@
           <span class="graph-legend">
             <span class="legend-item"><i class="dot dot-tree"></i> Ветка</span>
             <span class="legend-item"><i class="dot dot-dep"></i> Зависимость</span>
-            <span class="legend-item"><i class="dot dot-wiki"></i> <a href="#" class="wiki-link missing" data-wiki="Ссылка">Ссылка</a></span>
+            <span class="legend-item"><i class="dot dot-wiki"></i> [[Ссылка]]</span>
           </span>
           <button class="btn btn-secondary btn-sm" id="closeGraphBtn">Закрыть</button>
         </div>
@@ -156,47 +156,10 @@
           <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
           <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
           <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
-          <button class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки"><a href="#" class="wiki-link missing" data-wiki="Ссылка">Ссылка</a></button>
+          <button class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[Ссылка]]</button>
         </div>
 
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Введи <a href="#" class="wiki-link missing" data-wiki="для выбора ссылки на заметку, Ctrl+V — вставить скриншот.&quot;></textarea>
-        <div class=&quot;markdown-preview&quot; id=&quot;markdownPreview&quot;></div>
-
-        <!-- Панель связей и зависимостей -->
-        <div class=&quot;links-panel&quot; id=&quot;linksPanel&quot;>
-          <div class=&quot;links-panel-header&quot;>
-            <span>Связи и зависимости</span>
-            <div class=&quot;add-link-form&quot;>
-              <select id=&quot;linkTypeSelect&quot;>
-                <option value=&quot;depends_on&quot;>Зависит от</option>
-                <option value=&quot;blocks&quot;>Блокирует</option>
-                <option value=&quot;related&quot;>Связано с</option>
-              </select>
-              <select id=&quot;linkTargetSelect&quot;></select>
-              <button class=&quot;btn btn-secondary btn-sm&quot; id=&quot;addLinkBtn&quot;>+ Связать</button>
-            </div>
-          </div>
-          <div class=&quot;links-list&quot; id=&quot;linksList&quot;></div>
-        </div>
-      </div>
-    </main>
-  </div>
-
-  <!-- Полноэкранный просмотр картинок (Lightbox) -->
-  <div class=&quot;lightbox-modal&quot; id=&quot;lightboxModal&quot; style=&quot;display: none;&quot;>
-    <div class=&quot;lightbox-content&quot;>
-      <div class=&quot;lightbox-header&quot;>
-        <span id=&quot;lightboxTitle&quot;></span>
-        <div class=&quot;lightbox-actions&quot;>
-          <a id=&quot;lightboxDownload&quot; class=&quot;btn btn-secondary btn-sm&quot; target=&quot;_blank&quot; rel=&quot;noopener noreferrer&quot;>Скачать</a>
-          <button class=&quot;btn btn-secondary btn-sm&quot; id=&quot;lightboxCloseBtn&quot;>✕ Закрыть</button>
-        </div>
-      </div>
-      <img id=&quot;lightboxImg&quot; src=&quot;&quot; alt=&quot;&quot; />
-    </div>
-  </div>
-
-  <!-- Окно выбора заметки для [[Wiki-ссылки">для выбора ссылки на заметку, Ctrl+V — вставить скриншот."></textarea>
+        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Введи [[ для выбора ссылки на заметку, Ctrl+V — вставить скриншот."></textarea>
         <div class="markdown-preview" id="markdownPreview"></div>
 
         <!-- Панель связей и зависимостей -->
@@ -233,7 +196,7 @@
     </div>
   </div>
 
-  <!-- Окно выбора заметки для [[Wiki-ссылки</a> -->
+  <!-- Окно выбора заметки для [[Wiki-ссылки]] -->
   <div class="picker-modal" id="wikiPickerModal" style="display: none;">
     <div class="picker-box">
       <div class="picker-header">
