@@ -14,10 +14,16 @@ let activeGraphId = 'all';
 let searchQuery = '';
 let isPreviewMode = false;
 let isGraphMode = false;
+let isGraphLinkMode = false;
+let graphLinkSourceId = null;
 let collapsedIds = new Set();
 let saveTimer = null;
 let realtimeChannel = null;
 let networkInstance = null;
+let wikiReplaceOpenBrackets = false;
+
+// Кэш временных ссылок на файлы (чтобы картинки не мигали при сохранении)
+const signedUrlCache = new Map();
 
 // Элементы DOM
 const authScreenEl = document.getElementById('authScreen');
@@ -43,6 +49,9 @@ const graphToggleBtn = document.getElementById('graphToggleBtn');
 const graphSelect = document.getElementById('graphSelect');
 const newGraphBtn = document.getElementById('newGraphBtn');
 const deleteGraphBtn = document.getElementById('deleteGraphBtn');
+const graphLinkTypeSelect = document.getElementById('graphLinkTypeSelect');
+const graphLinkModeBtn = document.getElementById('graphLinkModeBtn');
+const graphHintEl = document.getElementById('graphHint');
 const graphCreatorEl = document.getElementById('graphCreator');
 const graphNameInput = document.getElementById('graphNameInput');
 const graphFilterType = document.getElementById('graphFilterType');
@@ -58,6 +67,7 @@ const contentInput = document.getElementById('noteContent');
 const formatBarEl = document.getElementById('formatBar');
 const previewEl = document.getElementById('markdownPreview');
 const modeToggleBtn = document.getElementById('modeToggleBtn');
+const imagesGalleryEl = document.getElementById('imagesGallery');
 const attachmentsBarEl = document.getElementById('attachmentsBar');
 const fileInput = document.getElementById('fileInput');
 const pinBtn = document.getElementById('pinBtn');
@@ -71,6 +81,49 @@ const uploadProgressFillEl = document.getElementById('uploadProgressFill');
 const linkTypeSelect = document.getElementById('linkTypeSelect');
 const linkTargetSelect = document.getElementById('linkTargetSelect');
 const linksListEl = document.getElementById('linksList');
+
+// Модалки
+const lightboxModal = document.getElementById('lightboxModal');
+const lightboxImg = document.getElementById('lightboxImg');
+const lightboxTitle = document.getElementById('lightboxTitle');
+const lightboxDownload = document.getElementById('lightboxDownload');
+
+const wikiPickerModal = document.getElementById('wikiPickerModal');
+const wikiPickerSearch = document.getElementById('wikiPickerSearch');
+const wikiPickerList = document.getElementById('wikiPickerList');
+
+// --- Утилиты ---
+function isImageFile(name) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || '');
+}
+
+function formatSize(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function getNotePathString(note) {
+  const path = [];
+  let curr = notes.find(n => n.id === note.parent_id);
+  const visited = new Set([note.id]);
+  while (curr && !visited.has(curr.id)) {
+    visited.add(curr.id);
+    path.unshift(curr.title.trim() || 'Без названия');
+    curr = notes.find(n => n.id === curr.parent_id);
+  }
+  return path.length ? 'Корень / ' + path.join(' / ') : 'Корень';
+}
+
+async function getSignedUrl(path) {
+  const cached = signedUrlCache.get(path);
+  if (cached && cached.expiresAt > Date.now()) return cached.url;
+  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) return null;
+  signedUrlCache.set(path, { url: data.signedUrl, expiresAt: Date.now() + 3500 * 1000 });
+  return data.signedUrl;
+}
 
 // --- Авторизация ---
 loginForm.addEventListener('submit', async (e) => {
@@ -177,16 +230,12 @@ tagsDropdownBtn.addEventListener('click', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  if (!tagsDropdownEl.contains(e.target)) {
-    tagsDropdownEl.classList.remove('open');
-  }
+  if (!tagsDropdownEl.contains(e.target)) tagsDropdownEl.classList.remove('open');
 });
 
 function renderTagsFilter() {
   const allTags = [...new Set(notes.flatMap(n => n.tags || []))].sort();
-  [...selectedTags].forEach(t => {
-    if (!allTags.includes(t)) selectedTags.delete(t);
-  });
+  [...selectedTags].forEach(t => { if (!allTags.includes(t)) selectedTags.delete(t); });
 
   if (!allTags.length) {
     tagsDropdownEl.style.display = 'none';
@@ -197,13 +246,9 @@ function renderTagsFilter() {
   tagsDropdownEl.style.display = 'block';
   tagsDropdownEl.classList.toggle('has-selection', selectedTags.size > 0);
 
-  if (selectedTags.size === 0) {
-    tagsDropdownLabel.textContent = 'Теги: Все';
-  } else if (selectedTags.size <= 2) {
-    tagsDropdownLabel.textContent = 'Теги: ' + [...selectedTags].map(t => '#' + t).join(', ');
-  } else {
-    tagsDropdownLabel.textContent = `Выбрано тегов: ${selectedTags.size}`;
-  }
+  if (selectedTags.size === 0) tagsDropdownLabel.textContent = 'Теги: Все';
+  else if (selectedTags.size <= 2) tagsDropdownLabel.textContent = 'Теги: ' + [...selectedTags].map(t => '#' + t).join(', ');
+  else tagsDropdownLabel.textContent = `Выбрано тегов: ${selectedTags.size}`;
 
   tagsDropdownMenu.innerHTML = '';
 
@@ -212,11 +257,7 @@ function renderTagsFilter() {
     clearBtn.type = 'button';
     clearBtn.className = 'tags-dropdown-clear';
     clearBtn.textContent = '× Сбросить выбор';
-    clearBtn.onclick = () => {
-      selectedTags.clear();
-      renderTagsFilter();
-      renderSidebarTree();
-    };
+    clearBtn.onclick = () => { selectedTags.clear(); renderTagsFilter(); renderSidebarTree(); };
     tagsDropdownMenu.appendChild(clearBtn);
   }
 
@@ -236,7 +277,6 @@ function renderTagsFilter() {
 
     const text = document.createElement('span');
     text.textContent = '#' + tag;
-
     label.appendChild(cb);
     label.appendChild(text);
     tagsDropdownMenu.appendChild(label);
@@ -276,9 +316,7 @@ function renderSidebarTree() {
     list.forEach(note => {
       const kids = childrenMap.get(note.id) || [];
       renderNoteRow(note, depth, kids.length > 0);
-      if (kids.length > 0 && !collapsedIds.has(note.id)) {
-        renderBranch(note.id, depth + 1);
-      }
+      if (kids.length > 0 && !collapsedIds.has(note.id)) renderBranch(note.id, depth + 1);
     });
   }
 
@@ -516,7 +554,14 @@ function scheduleSave() {
 
 titleInput.addEventListener('input', scheduleSave);
 tagsInput.addEventListener('input', scheduleSave);
-contentInput.addEventListener('input', scheduleSave);
+contentInput.addEventListener('input', () => {
+  scheduleSave();
+  // Если пользователь только что ввёл "<a href="#" class="wiki-link missing" data-wiki="&quot;, открываем окно выбора заметки
+  const pos = contentInput.selectionStart;
+  if (pos >= 2 && contentInput.value.slice(pos - 2, pos) === '[[') {
+    openWikiPicker(true);
+  }
+});
 
 // --- Закрепление ---
 function updatePinButton(isPinned) {
@@ -534,7 +579,101 @@ pinBtn.onclick = async () => {
   loadAllData();
 };
 
-// --- Markdown, чеклисты и [[Wiki-ссылки]] ---
+// --- Парсинг [[Wiki-ссылок">", открываем окно выбора заметки
+  const pos = contentInput.selectionStart;
+  if (pos >= 2 && contentInput.value.slice(pos - 2, pos) === '[[') {
+    openWikiPicker(true);
+  }
+});
+
+// --- Закрепление ---
+function updatePinButton(isPinned) {
+  pinBtn.className = 'btn ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
+  pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
+}
+
+pinBtn.onclick = async () => {
+  if (!activeNoteId) return;
+  const current = notes.find(n => n.id === activeNoteId);
+  if (!current) return;
+  const nextPinned = !current.is_pinned;
+  updatePinButton(nextPinned);
+  await db.from('notes').update({ is_pinned: nextPinned }).eq('id', activeNoteId);
+  loadAllData();
+};
+
+// --- Парсинг [[Wiki-ссылок</a> (поддержка <a href="#" class="wiki-link missing" data-wiki="Название|id:123">Название|id:123</a> и старых <a href="#" class="wiki-link missing" data-wiki="Название">Название</a>) ---
+function parseWikiToken(rawInner) {
+  const idMatch = rawInner.match(/^(.*?)\|id:(\d+)$/);
+  if (idMatch) {
+    return { label: idMatch[1].trim(), id: Number(idMatch[2]) };
+  }
+  return { label: rawInner.trim(), id: null };
+}
+
+function resolveWikiTarget(token) {
+  if (token.id) {
+    const byId = notes.find(n => n.id === token.id);
+    if (byId) return byId;
+  }
+  return notes.find(n => (n.title || '').trim().toLowerCase() === token.label.toLowerCase()) || null;
+}
+
+// --- Окно выбора заметки для <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> ---
+function openWikiPicker(replaceBrackets = false) {
+  wikiReplaceOpenBrackets = replaceBrackets;
+  wikiPickerSearch.value = '';
+  renderWikiPickerList();
+  wikiPickerModal.style.display = 'flex';
+  wikiPickerSearch.focus();
+}
+
+function closeWikiPicker() {
+  wikiPickerModal.style.display = 'none';
+  contentInput.focus();
+}
+
+function renderWikiPickerList() {
+  const q = wikiPickerSearch.value.trim().toLowerCase();
+  wikiPickerList.innerHTML = '';
+
+  const candidates = notes.filter(n => n.id !== activeNoteId).filter(n => {
+    if (!q) return true;
+    const title = (n.title || 'Без названия').toLowerCase();
+    const path = getNotePathString(n).toLowerCase();
+    return title.includes(q) || path.includes(q);
+  });
+
+  if (!candidates.length) {
+    wikiPickerList.innerHTML = '<div style="padding:12px;color:#777;font-size:13px;text-align:center;">Заметки не найдены</div>';
+    return;
+  }
+
+  candidates.forEach(n => {
+    const item = document.createElement('div');
+    item.className = 'picker-item';
+    const title = n.title.trim() || 'Без названия';
+    item.innerHTML = `<div class="picker-item-title">${title}</div><div class="picker-item-path">${getNotePathString(n)}</div>`;
+    item.onclick = () => {
+      const start = contentInput.selectionStart;
+      const end = contentInput.selectionEnd;
+      const insertStart = (wikiReplaceOpenBrackets && start >= 2 && contentInput.value.slice(start - 2, start) === '[[')
+        ? start - 2
+        : start;
+      const safeTitle = title.replace(/[\[\]|]/g, '');
+      contentInput.setRangeText(`<a href="#" class="wiki-link missing" data-wiki="${safeTitle}|id:${n.id}">${safeTitle}|id:${n.id}</a>`, insertStart, end, 'end');
+      closeWikiPicker();
+      scheduleSave();
+    };
+    wikiPickerList.appendChild(item);
+  });
+}
+
+wikiPickerSearch.addEventListener('input', renderWikiPickerList);
+document.getElementById('wikiPickerCloseBtn').onclick = closeWikiPicker;
+wikiPickerModal.addEventListener('click', (e) => { if (e.target === wikiPickerModal) closeWikiPicker(); });
+
+// --- Markdown, чеклисты, картинки в тексте и <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> ---
 function setPreviewMode(enabled) {
   isPreviewMode = enabled;
   if (isPreviewMode) {
@@ -555,29 +694,57 @@ function setPreviewMode(enabled) {
 
 modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
 
-function renderPreview() {
-  const withWikiLinks = (contentInput.value || '*Пустая заметка*').replace(/\[\[([^\]]+)\]\]/g, (_, name) => {
-    const target = notes.find(n => (n.title || '').trim().toLowerCase() === name.trim().toLowerCase());
-    const cls = target ? 'wiki-link' : 'wiki-link missing';
-    return `<a href="#" class="${cls}" data-wiki="${name.trim().replace(/"/g, '&quot;')}">${name.trim()}</a>`;
+async function renderPreview() {
+  let md = contentInput.value || '*Пустая заметка*';
+
+  // 1. Встроенные картинки из вложений: ![alt](attachment:path)
+  md = md.replace(/!\[([^\]]*)\]\(attachment:([^)]+)\)/g, (_, alt, path) => {
+    const safeAlt = alt.replace(/"/g, '&quot;');
+    const safePath = path.trim().replace(/"/g, '&quot;');
+    return `<img alt="${safeAlt}" data-att-path="${safePath}" src="" />`;
   });
 
-  previewEl.innerHTML = DOMPurify.sanitize(marked.parse(withWikiLinks), { ADD_ATTR: ['data-wiki'] });
+  // 2. <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a>
+  md = md.replace(/\[\[([^\]]+)\]\]/g, (_, inner) => {
+    const token = parseWikiToken(inner);
+    const target = resolveWikiTarget(token);
+    const cls = target ? 'wiki-link' : 'wiki-link missing';
+    const display = (target ? (target.title.trim() || token.label) : token.label).replace(/"/g, '&quot;');
+    const idAttr = target ? `data-wiki-id="${target.id}"` : (token.id ? `data-wiki-id="${token.id}"` : '');
+    return `<a href="#" class="${cls}" ${idAttr} data-wiki="${token.label.replace(/"/g, '&quot;')}">${display}</a>`;
+  });
 
+  previewEl.innerHTML = DOMPurify.sanitize(marked.parse(md), {
+    ADD_ATTR: ['data-wiki', 'data-wiki-id', 'data-att-path']
+  });
+
+  // Подгружаем Signed URL для встроенных картинок
+  previewEl.querySelectorAll('img[data-att-path]').forEach(async (img) => {
+    const path = img.getAttribute('data-att-path');
+    const url = await getSignedUrl(path);
+    if (url) {
+      img.src = url;
+      img.onclick = () => openLightbox(url, img.alt || 'Изображение');
+    }
+  });
+
+  // Кликабельные чекбоксы
   previewEl.querySelectorAll('input[type="checkbox"]').forEach((cb, index) => {
     cb.removeAttribute('disabled');
     cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
   });
 
+  // Кликабельные <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> и обычные ссылки
   previewEl.querySelectorAll('a').forEach(a => {
+    const wikiId = a.getAttribute('data-wiki-id');
     const wikiTitle = a.getAttribute('data-wiki');
-    if (wikiTitle) {
+    if (wikiId || wikiTitle) {
       a.onclick = (e) => {
         e.preventDefault();
-        const target = notes.find(n => (n.title || '').trim().toLowerCase() === wikiTitle.toLowerCase());
+        const target = resolveWikiTarget({ id: wikiId ? Number(wikiId) : null, label: wikiTitle || '' });
         if (target) {
           selectNote(target.id);
-        } else if (confirm(`Заметка «${wikiTitle}» не найдена. Создать её?`)) {
+        } else if (wikiTitle && confirm(`Заметка «${wikiTitle}» не найдена. Создать её?`)) {
           createNoteWithTitle(wikiTitle);
         }
       };
@@ -613,6 +780,12 @@ formatBarEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.fmt-btn');
   if (!btn) return;
   const type = btn.dataset.fmt;
+
+  if (type === 'wikilink') {
+    openWikiPicker(false);
+    return;
+  }
+
   const start = contentInput.selectionStart;
   const end = contentInput.selectionEnd;
   const text = contentInput.value;
@@ -625,7 +798,6 @@ formatBarEl.addEventListener('click', (e) => {
   else if (type === 'checklist') replacement = `${start > 0 && text[start - 1] !== '\n' ? '\n' : ''}- [ ] ${selected}`;
   else if (type === 'list') replacement = `${start > 0 && text[start - 1] !== '\n' ? '\n' : ''}- ${selected}`;
   else if (type === 'code') replacement = `\n\`\`\`\n${selected || 'код'}\n\`\`\`\n`;
-  else if (type === 'wikilink') replacement = `[[${selected || 'Название заметки'}]]`;
 
   contentInput.setRangeText(replacement, start, end, 'end');
   contentInput.focus();
@@ -644,7 +816,7 @@ function renderLinksPanel(note) {
   notes.filter(n => n.id !== note.id).forEach(n => {
     const opt = document.createElement('option');
     opt.value = n.id;
-    opt.textContent = n.title.trim() || `Заметка #${n.id}`;
+    opt.textContent = `${n.title.trim() || `Заметка #${n.id}`} (${getNotePathString(n)})`;
     linkTargetSelect.appendChild(opt);
   });
 
@@ -663,16 +835,16 @@ function renderLinksPanel(note) {
     appendLinkChip(`← ${revLabel}`, source, l.id);
   });
 
-  const titleLower = (note.title || '').trim().toLowerCase();
-  if (titleLower) {
-    notes.forEach(other => {
-      if (other.id === note.id) return;
-      const matches = [...(other.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
-      if (matches.some(m => m[1].trim().toLowerCase() === titleLower)) {
-        appendLinkChip('← Упоминается в', other, null);
-      }
+  // Обратные <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a> (по ID и по названию)
+  notes.forEach(other => {
+    if (other.id === note.id) return;
+    const matches = [...(other.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
+    const mentionsCurrent = matches.some(m => {
+      const target = resolveWikiTarget(parseWikiToken(m[1]));
+      return target && target.id === note.id;
     });
-  }
+    if (mentionsCurrent) appendLinkChip('← Упоминается в', other, null);
+  });
 
   if (!linksListEl.children.length) {
     const empty = document.createElement('span');
@@ -713,22 +885,48 @@ function appendLinkChip(label, targetNote, linkId) {
   linksListEl.appendChild(chip);
 }
 
+async function createNoteLink(sourceId, targetId, relationType) {
+  if (sourceId === targetId) return;
+  const exists = noteLinks.some(l => l.source_id === sourceId && l.target_id === targetId && l.relation_type === relationType);
+  if (exists) return;
+  await db.from('note_links').insert([{ source_id: sourceId, target_id: targetId, relation_type: relationType }]);
+  loadAllData();
+}
+
 document.getElementById('addLinkBtn').onclick = async () => {
   if (!activeNoteId || !linkTargetSelect.value) return;
-  const targetId = Number(linkTargetSelect.value);
-  const relationType = linkTypeSelect.value;
-
-  const exists = noteLinks.some(l => l.source_id === activeNoteId && l.target_id === targetId && l.relation_type === relationType);
-  if (exists) return;
-
-  await db.from('note_links').insert([{ source_id: activeNoteId, target_id: targetId, relation_type: relationType }]);
-  loadAllData();
+  await createNoteLink(activeNoteId, Number(linkTargetSelect.value), linkTypeSelect.value);
 };
 
-// --- Несколько графов, привязка из редактора и отрисовка ---
+// --- Несколько графов, создание/удаление связей на графе ---
+function setGraphLinkMode(enabled) {
+  isGraphLinkMode = enabled;
+  graphLinkSourceId = null;
+  graphLinkModeBtn.className = 'btn btn-sm ' + (enabled ? 'btn-active' : 'btn-secondary');
+  updateGraphHint();
+}
+
+function updateGraphHint() {
+  if (!isGraphLinkMode) {
+    graphHintEl.style.display = 'none';
+    return;
+  }
+  graphHintEl.style.display = 'block';
+  if (!graphLinkSourceId) {
+    graphHintEl.textContent = `Режим связывания (${RELATION_LABELS[graphLinkTypeSelect.value]}): кликни по ПЕРВОЙ заметке (откуда идёт связь). Клик по оранжевой стрелке удаляет связь.`;
+  } else {
+    const src = notes.find(n => n.id === graphLinkSourceId);
+    graphHintEl.textContent = `Выбрана «${src?.title.trim() || 'Без названия'}» → кликни по ВТОРОЙ заметке для создания связи «${RELATION_LABELS[graphLinkTypeSelect.value]}».`;
+  }
+}
+
+graphLinkModeBtn.onclick = () => setGraphLinkMode(!isGraphLinkMode);
+graphLinkTypeSelect.addEventListener('change', updateGraphHint);
+
 function setGraphMode(enabled) {
   isGraphMode = enabled;
   graphToggleBtn.className = 'btn ' + (enabled ? 'btn-active' : 'btn-secondary');
+  if (!enabled) setGraphLinkMode(false);
 
   if (enabled) {
     graphViewEl.style.display = 'flex';
@@ -852,12 +1050,8 @@ deleteGraphBtn.onclick = async () => {
 };
 
 function isNoteMatchedByGraphFilter(graph, note) {
-  if (graph.filter_type === 'tag') {
-    return (note.tags || []).includes(graph.filter_value);
-  }
-  if (graph.filter_type === 'branch') {
-    return getDescendantIds(Number(graph.filter_value)).has(note.id);
-  }
+  if (graph.filter_type === 'tag') return (note.tags || []).includes(graph.filter_value);
+  if (graph.filter_type === 'branch') return getDescendantIds(Number(graph.filter_value)).has(note.id);
   return false;
 }
 
@@ -893,17 +1087,12 @@ async function toggleNoteInGraph(graphId, noteId) {
   if (!g) return;
 
   const currentIds = (g.note_ids || []).map(Number);
-  const exists = currentIds.includes(noteId);
-  const nextIds = exists
+  const nextIds = currentIds.includes(noteId)
     ? currentIds.filter(id => id !== noteId)
     : [...currentIds, noteId];
 
   statusEl.textContent = 'Сохранение...';
-  const { error } = await db
-    .from('graphs')
-    .update({ note_ids: nextIds })
-    .eq('id', graphId);
-
+  const { error } = await db.from('graphs').update({ note_ids: nextIds }).eq('id', graphId);
   statusEl.textContent = error ? 'Ошибка' : 'Сохранено';
   if (!error) loadAllData();
 }
@@ -930,7 +1119,7 @@ function renderGraph() {
     id: n.id,
     label: (n.title.trim() || 'Без названия').slice(0, 28),
     color: {
-      background: n.id === activeNoteId ? '#3b82f6' : '#262626',
+      background: n.id === graphLinkSourceId ? '#f59e0b' : (n.id === activeNoteId ? '#3b82f6' : '#262626'),
       border: n.is_pinned ? '#f59e0b' : '#4b5563',
       highlight: { background: '#2563eb', border: '#93c5fd' }
     },
@@ -942,31 +1131,34 @@ function renderGraph() {
   // 1. Ветки (иерархия)
   visibleNotes.forEach(n => {
     if (n.parent_id && visibleMap.has(n.parent_id)) {
-      edgesData.push({ from: n.parent_id, to: n.id, color: '#6b7280', width: 2 });
+      edgesData.push({ id: `tree_${n.parent_id}_${n.id}`, from: n.parent_id, to: n.id, color: '#6b7280', width: 2 });
     }
   });
 
-  // 2. Явные зависимости
+  // 2. Явные зависимости (с возможностью удаления по клику)
   noteLinks.forEach(l => {
     if (visibleMap.has(l.source_id) && visibleMap.has(l.target_id)) {
       edgesData.push({
+        id: `link_${l.id}`,
+        linkId: l.id,
         from: l.source_id,
         to: l.target_id,
         label: RELATION_LABELS[l.relation_type] || '',
         arrows: 'to',
         color: '#f59e0b',
+        width: 2,
         font: { color: '#fbbf24', size: 10, strokeWidth: 0 }
       });
     }
   });
 
-  // 3. [[Wiki-ссылки]]
+  // 3. <a href="#" class="wiki-link missing" data-wiki="Wiki-ссылки">Wiki-ссылки</a>
   visibleNotes.forEach(n => {
     const matches = [...(n.content || '').matchAll(/\[\[([^\]]+)\]\]/g)];
-    matches.forEach(m => {
-      const target = visibleNotes.find(t => (t.title || '').trim().toLowerCase() === m[1].trim().toLowerCase());
-      if (target && target.id !== n.id) {
-        edgesData.push({ from: n.id, to: target.id, arrows: 'to', dashes: true, color: '#3b82f6' });
+    matches.forEach((m, idx) => {
+      const target = resolveWikiTarget(parseWikiToken(m[1]));
+      if (target && visibleMap.has(target.id) && target.id !== n.id) {
+        edgesData.push({ id: `wiki_${n.id}_${target.id}_${idx}`, from: n.id, to: target.id, arrows: 'to', dashes: true, color: '#3b82f6' });
       }
     });
   });
@@ -980,49 +1172,163 @@ function renderGraph() {
   requestAnimationFrame(() => {
     if (networkInstance) networkInstance.destroy();
     networkInstance = new vis.Network(graphCanvasEl, { nodes: nodesData, edges: edgesData }, options);
-    networkInstance.on('click', (params) => {
-      if (params.nodes.length) selectNote(params.nodes[0]);
+
+    networkInstance.on('click', async (params) => {
+      // Клик по узлу
+      if (params.nodes.length) {
+        const clickedId = params.nodes[0];
+        if (isGraphLinkMode) {
+          if (!graphLinkSourceId) {
+            graphLinkSourceId = clickedId;
+            updateGraphHint();
+            renderGraph();
+          } else if (graphLinkSourceId === clickedId) {
+            graphLinkSourceId = null;
+            updateGraphHint();
+            renderGraph();
+          } else {
+            const src = graphLinkSourceId;
+            graphLinkSourceId = null;
+            updateGraphHint();
+            await createNoteLink(src, clickedId, graphLinkTypeSelect.value);
+          }
+        } else {
+          selectNote(clickedId);
+        }
+        return;
+      }
+
+      // Клик по стрелке зависимости — удаление связи
+      if (params.edges.length === 1) {
+        const edgeId = params.edges[0];
+        if (String(edgeId).startsWith('link_')) {
+          const linkId = Number(String(edgeId).replace('link_', ''));
+          const link = noteLinks.find(l => l.id === linkId);
+          if (link) {
+            const src = notes.find(n => n.id === link.source_id)?.title.trim() || 'Без названия';
+            const tgt = notes.find(n => n.id === link.target_id)?.title.trim() || 'Без названия';
+            if (confirm(`Удалить связь «${RELATION_LABELS[link.relation_type]}» между «${src}» и «${tgt}»?`)) {
+              await db.from('note_links').delete().eq('id', linkId);
+              loadAllData();
+            }
+          }
+        }
+      }
     });
+
     networkInstance.once('stabilizationIterationsDone', () => networkInstance.fit());
   });
 }
 
-// --- Файлы и прогресс-бар ---
+// --- Lightbox для картинок ---
+function openLightbox(url, title) {
+  lightboxImg.src = url;
+  lightboxTitle.textContent = title || 'Изображение';
+  lightboxDownload.href = url;
+  lightboxModal.style.display = 'flex';
+}
+
+function closeLightbox() {
+  lightboxModal.style.display = 'none';
+  lightboxImg.src = '';
+}
+
+document.getElementById('lightboxCloseBtn').onclick = closeLightbox;
+lightboxModal.addEventListener('click', (e) => { if (e.target === lightboxModal) closeLightbox(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (lightboxModal.style.display !== 'none') closeLightbox();
+    if (wikiPickerModal.style.display !== 'none') closeWikiPicker();
+  }
+});
+
+// --- Файлы, миниатюры картинок, Drag & Drop и Ctrl+V ---
 function renderAttachments(attachments) {
+  imagesGalleryEl.innerHTML = '';
   attachmentsBarEl.innerHTML = '';
+
   attachments.forEach(att => {
-    const chip = document.createElement('div');
-    chip.className = 'attachment-chip';
+    if (isImageFile(att.name)) {
+      const card = document.createElement('div');
+      card.className = 'image-card';
 
-    const link = document.createElement('span');
-    link.className = 'attachment-link';
-    link.textContent = `📎 ${att.name}`;
-    link.title = att.name;
-    link.onclick = () => openAttachment(att);
+      const img = document.createElement('img');
+      img.alt = att.name;
+      img.title = att.name;
 
-    const removeBtn = document.createElement('button');
-    removeBtn.className = 'attachment-remove';
-    removeBtn.textContent = '×';
-    removeBtn.onclick = () => removeAttachment(att);
+      getSignedUrl(att.path).then(url => {
+        if (url) {
+          img.src = url;
+          img.onclick = () => openLightbox(url, att.name);
+        }
+      });
 
-    chip.appendChild(link);
-    chip.appendChild(removeBtn);
-    attachmentsBarEl.appendChild(chip);
+      const actions = document.createElement('div');
+      actions.className = 'image-card-actions';
+
+      const insertBtn = document.createElement('button');
+      insertBtn.className = 'img-act-btn';
+      insertBtn.textContent = 'В текст';
+      insertBtn.title = 'Вставить картинку в текст Markdown';
+      insertBtn.onclick = (e) => {
+        e.stopPropagation();
+        const pos = contentInput.selectionStart;
+        contentInput.setRangeText(`\n![${att.name}](attachment:${att.path})\n`, pos, pos, 'end');
+        if (isPreviewMode) renderPreview();
+        scheduleSave();
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'img-act-btn del';
+      delBtn.textContent = '×';
+      delBtn.title = 'Удалить картинку';
+      delBtn.onclick = (e) => { e.stopPropagation(); removeAttachment(att); };
+
+      actions.appendChild(insertBtn);
+      actions.appendChild(delBtn);
+      card.appendChild(img);
+      card.appendChild(actions);
+      imagesGalleryEl.appendChild(card);
+    } else {
+      const chip = document.createElement('div');
+      chip.className = 'attachment-chip';
+
+      const link = document.createElement('span');
+      link.className = 'attachment-link';
+      link.textContent = `📎 ${att.name}`;
+      link.title = att.name;
+      link.onclick = () => openAttachment(att);
+
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'attachment-size';
+      sizeSpan.textContent = formatSize(att.size);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'attachment-remove';
+      removeBtn.textContent = '×';
+      removeBtn.onclick = () => removeAttachment(att);
+
+      chip.appendChild(link);
+      if (att.size) chip.appendChild(sizeSpan);
+      chip.appendChild(removeBtn);
+      attachmentsBarEl.appendChild(chip);
+    }
   });
 }
 
 async function openAttachment(att) {
   statusEl.textContent = 'Открытие файла...';
-  const { data, error } = await db.storage.from(BUCKET).createSignedUrl(att.path, 60);
+  const url = await getSignedUrl(att.path);
   statusEl.textContent = 'Сохранено';
-  if (error) { alert('Не удалось открыть файл'); return; }
-  window.open(data.signedUrl, '_blank');
+  if (!url) { alert('Не удалось открыть файл'); return; }
+  window.open(url, '_blank');
 }
 
 async function removeAttachment(att) {
   if (!activeNoteId) return;
   statusEl.textContent = 'Удаление файла...';
   await db.storage.from(BUCKET).remove([att.path]);
+  signedUrlCache.delete(att.path);
   const current = notes.find(n => n.id === activeNoteId);
   const updated = (current?.attachments || []).filter(a => a.path !== att.path);
   await db.from('notes').update({ attachments: updated, updated_at: new Date().toISOString() }).eq('id', activeNoteId);
@@ -1048,16 +1354,14 @@ function uploadFileWithProgress(safePath, file, accessToken, onProgress) {
   });
 }
 
-document.getElementById('attachBtn').onclick = () => fileInput.click();
-
-fileInput.addEventListener('change', async () => {
-  if (!activeNoteId || !fileInput.files.length) return;
+async function uploadFiles(fileList) {
+  if (!activeNoteId || !fileList.length) return;
   const { data: { session } } = await db.auth.getSession();
   if (!session) return;
 
   const current = notes.find(n => n.id === activeNoteId);
   const updated = [...(current?.attachments || [])];
-  const files = Array.from(fileInput.files);
+  const files = Array.from(fileList);
 
   uploadProgressEl.classList.add('visible');
 
@@ -1083,11 +1387,63 @@ fileInput.addEventListener('change', async () => {
     }
   }
 
-  fileInput.value = '';
   uploadProgressEl.classList.remove('visible');
   await db.from('notes').update({ attachments: updated, updated_at: new Date().toISOString() }).eq('id', activeNoteId);
   statusEl.textContent = 'Сохранено';
   loadAllData();
+}
+
+document.getElementById('attachBtn').onclick = () => fileInput.click();
+fileInput.addEventListener('change', () => {
+  uploadFiles(fileInput.files);
+  fileInput.value = '';
+});
+
+// Drag & Drop на область редактора
+let dragCounter = 0;
+editorFieldsEl.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragCounter++;
+  editorFieldsEl.classList.add('drag-over');
+});
+editorFieldsEl.addEventListener('dragover', (e) => e.preventDefault());
+editorFieldsEl.addEventListener('dragleave', () => {
+  dragCounter--;
+  if (dragCounter <= 0) {
+    dragCounter = 0;
+    editorFieldsEl.classList.remove('drag-over');
+  }
+});
+editorFieldsEl.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragCounter = 0;
+  editorFieldsEl.classList.remove('drag-over');
+  if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
+});
+
+// Вставка скриншотов через Ctrl + V
+document.addEventListener('paste', (e) => {
+  if (!activeNoteId || isGraphMode) return;
+  const items = e.clipboardData?.items;
+  if (!items) return;
+
+  const pastedFiles = [];
+  for (const item of items) {
+    if (item.kind === 'file') {
+      const file = item.getAsFile();
+      if (file) {
+        const now = new Date();
+        const stamp = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+        const ext = file.type.split('/')[1] || 'png';
+        const namedFile = new File([file], file.name && file.name !== 'image.png' ? file.name : `screenshot_${stamp}.${ext}`, { type: file.type });
+        pastedFiles.push(namedFile);
+      }
+    }
+  }
+  if (pastedFiles.length) {
+    e.preventDefault();
+    uploadFiles(pastedFiles);
+  }
 });
 
 if ('serviceWorker' in navigator) {
