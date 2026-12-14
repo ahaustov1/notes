@@ -63,13 +63,25 @@
             <button class="btn btn-secondary btn-sm" id="newGraphBtn">+ Граф</button>
             <button class="btn btn-danger btn-sm" id="deleteGraphBtn" style="display: none;" title="Удалить текущий граф">🗑</button>
           </div>
+
+          <div class="graph-link-tools">
+            <select id="graphLinkTypeSelect" class="graph-select" title="Тип создаваемой связи">
+              <option value="depends_on">Зависит от</option>
+              <option value="blocks">Блокирует</option>
+              <option value="related">Связано с</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" id="graphLinkModeBtn" title="Кликни по двум узлам, чтобы связать их">🔗 Связать</button>
+          </div>
+
           <span class="graph-legend">
             <span class="legend-item"><i class="dot dot-tree"></i> Ветка</span>
             <span class="legend-item"><i class="dot dot-dep"></i> Зависимость</span>
-            <span class="legend-item"><i class="dot dot-wiki"></i> [[Ссылка]]</span>
+            <span class="legend-item"><i class="dot dot-wiki"></i> <a href="#" class="wiki-link missing" data-wiki="Ссылка">Ссылка</a></span>
           </span>
           <button class="btn btn-secondary btn-sm" id="closeGraphBtn">Закрыть</button>
         </div>
+
+        <div class="graph-hint" id="graphHint" style="display: none;"></div>
 
         <!-- Форма создания нового графа -->
         <div class="graph-creator" id="graphCreator" style="display: none;">
@@ -94,7 +106,10 @@
       <div class="empty-state" id="emptyState">Выбери заметку, создай новую или открой 🕸 Граф</div>
 
       <!-- Редактор заметки -->
-      <div id="editorFields" style="display: none; flex-direction: column; height: 100%;">
+      <div id="editorFields" class="editor-fields" style="display: none;">
+        <!-- Оверлей для Drag & Drop -->
+        <div class="drop-overlay" id="dropOverlay">Отпустите файлы для загрузки в заметку</div>
+
         <div class="editor-toolbar">
           <button class="btn btn-back" id="backBtn">← Список</button>
           <span class="status" id="status">Сохранено</span>
@@ -103,7 +118,7 @@
             <button class="btn btn-secondary" id="modeToggleBtn" title="Переключить просмотр Markdown">👁 Просмотр</button>
             <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
-            <button class="btn btn-secondary" id="attachBtn" title="Прикрепить файл">📎</button>
+            <button class="btn btn-secondary" id="attachBtn" title="Прикрепить файл (или Ctrl+V / перетаскивание)">📎</button>
             <button class="btn btn-danger" id="deleteBtn">Удалить</button>
           </div>
         </div>
@@ -131,6 +146,7 @@
           </div>
         </div>
 
+        <div class="images-gallery" id="imagesGallery"></div>
         <div class="attachments-bar" id="attachmentsBar"></div>
 
         <div class="format-bar" id="formatBar">
@@ -140,10 +156,47 @@
           <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
           <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
           <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
-          <button class="fmt-btn" data-fmt="wikilink" title="Ссылка на другую заметку">[[Ссылка]]</button>
+          <button class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки"><a href="#" class="wiki-link missing" data-wiki="Ссылка">Ссылка</a></button>
         </div>
 
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Используй [[Название заметки]] для перекрёстных ссылок."></textarea>
+        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Введи <a href="#" class="wiki-link missing" data-wiki="для выбора ссылки на заметку, Ctrl+V — вставить скриншот.&quot;></textarea>
+        <div class=&quot;markdown-preview&quot; id=&quot;markdownPreview&quot;></div>
+
+        <!-- Панель связей и зависимостей -->
+        <div class=&quot;links-panel&quot; id=&quot;linksPanel&quot;>
+          <div class=&quot;links-panel-header&quot;>
+            <span>Связи и зависимости</span>
+            <div class=&quot;add-link-form&quot;>
+              <select id=&quot;linkTypeSelect&quot;>
+                <option value=&quot;depends_on&quot;>Зависит от</option>
+                <option value=&quot;blocks&quot;>Блокирует</option>
+                <option value=&quot;related&quot;>Связано с</option>
+              </select>
+              <select id=&quot;linkTargetSelect&quot;></select>
+              <button class=&quot;btn btn-secondary btn-sm&quot; id=&quot;addLinkBtn&quot;>+ Связать</button>
+            </div>
+          </div>
+          <div class=&quot;links-list&quot; id=&quot;linksList&quot;></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Полноэкранный просмотр картинок (Lightbox) -->
+  <div class=&quot;lightbox-modal&quot; id=&quot;lightboxModal&quot; style=&quot;display: none;&quot;>
+    <div class=&quot;lightbox-content&quot;>
+      <div class=&quot;lightbox-header&quot;>
+        <span id=&quot;lightboxTitle&quot;></span>
+        <div class=&quot;lightbox-actions&quot;>
+          <a id=&quot;lightboxDownload&quot; class=&quot;btn btn-secondary btn-sm&quot; target=&quot;_blank&quot; rel=&quot;noopener noreferrer&quot;>Скачать</a>
+          <button class=&quot;btn btn-secondary btn-sm&quot; id=&quot;lightboxCloseBtn&quot;>✕ Закрыть</button>
+        </div>
+      </div>
+      <img id=&quot;lightboxImg&quot; src=&quot;&quot; alt=&quot;&quot; />
+    </div>
+  </div>
+
+  <!-- Окно выбора заметки для [[Wiki-ссылки">для выбора ссылки на заметку, Ctrl+V — вставить скриншот."></textarea>
         <div class="markdown-preview" id="markdownPreview"></div>
 
         <!-- Панель связей и зависимостей -->
@@ -164,6 +217,32 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Полноэкранный просмотр картинок (Lightbox) -->
+  <div class="lightbox-modal" id="lightboxModal" style="display: none;">
+    <div class="lightbox-content">
+      <div class="lightbox-header">
+        <span id="lightboxTitle"></span>
+        <div class="lightbox-actions">
+          <a id="lightboxDownload" class="btn btn-secondary btn-sm" target="_blank" rel="noopener noreferrer">Скачать</a>
+          <button class="btn btn-secondary btn-sm" id="lightboxCloseBtn">✕ Закрыть</button>
+        </div>
+      </div>
+      <img id="lightboxImg" src="" alt="" />
+    </div>
+  </div>
+
+  <!-- Окно выбора заметки для [[Wiki-ссылки</a> -->
+  <div class="picker-modal" id="wikiPickerModal" style="display: none;">
+    <div class="picker-box">
+      <div class="picker-header">
+        <span>Выбери заметку для ссылки</span>
+        <button class="btn btn-ghost btn-sm" id="wikiPickerCloseBtn">✕</button>
+      </div>
+      <input type="search" id="wikiPickerSearch" class="search-input" placeholder="Поиск по названию или ветке..." />
+      <div class="picker-list" id="wikiPickerList"></div>
+    </div>
   </div>
 
   <script src="app.js"></script>
