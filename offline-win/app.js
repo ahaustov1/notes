@@ -2,10 +2,20 @@ marked.setOptions({ breaks: true, gfm: true });
 
 const tauriInvoke = window.__TAURI__?.core?.invoke || null;
 
+let clientInfo = { client_id: 'local', user_label: 'Локально', data_dir: '' };
 let notes = [];
 let noteLinks = [];
 let graphs = [];
+let locks = new Map(); // noteId -> { note_id, user, client_id, updated_at }
+
 let activeNoteId = null;
+let activeNoteReadOnly = false;
+let activeNoteLockOwner = '';
+let activeNoteFreed = false;
+let lastReadOnlyStamp = '';
+let hasUnsavedChanges = false;
+let selectSeq = 0;
+
 let selectedTags = new Set();
 let activeGraphId = 'all';
 let searchQuery = '';
@@ -16,11 +26,11 @@ let graphLinkSourceId = null;
 let collapsedIds = new Set();
 let saveTimer = null;
 let networkInstance = null;
+let lastGraphSignature = '';
 let wikiReplaceOpenBrackets = false;
 let lightboxCurrentPath = null;
-let persistQueue = Promise.resolve();
+let isSyncing = false;
 
-// Кэш data-URL для локальных картинок
 const imageUrlCache = new Map();
 
 // Элементы DOM
@@ -52,6 +62,10 @@ const graphFilterType = document.getElementById('graphFilterType');
 const graphFilterValue = document.getElementById('graphFilterValue');
 const graphCustomNotesEl = document.getElementById('graphCustomNotes');
 
+const lockBannerEl = document.getElementById('lockBanner');
+const lockBannerTextEl = document.getElementById('lockBannerText');
+const lockActionBtn = document.getElementById('lockActionBtn');
+
 const breadcrumbsEl = document.getElementById('breadcrumbs');
 const parentSelect = document.getElementById('parentSelect');
 const titleInput = document.getElementById('noteTitle');
@@ -65,6 +79,8 @@ const imagesGalleryEl = document.getElementById('imagesGallery');
 const attachmentsBarEl = document.getElementById('attachmentsBar');
 const fileInput = document.getElementById('fileInput');
 const pinBtn = document.getElementById('pinBtn');
+const attachBtn = document.getElementById('attachBtn');
+const deleteBtn = document.getElementById('deleteBtn');
 const statusEl = document.getElementById('status');
 
 const uploadProgressEl = document.getElementById('uploadProgress');
@@ -74,6 +90,7 @@ const uploadProgressFillEl = document.getElementById('uploadProgressFill');
 
 const linkTypeSelect = document.getElementById('linkTypeSelect');
 const linkTargetSelect = document.getElementById('linkTargetSelect');
+const addLinkBtn = document.getElementById('addLinkBtn');
 const linksListEl = document.getElementById('linksList');
 
 // Модалки
@@ -87,8 +104,20 @@ const wikiPickerSearch = document.getElementById('wikiPickerSearch');
 const wikiPickerList = document.getElementById('wikiPickerList');
 
 // --- Утилиты ---
-function nextId(list) {
-  return list.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+function makeId(prefix) {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function shortUserName(userLabel) {
+  return String(userLabel || '').split(' (')[0].trim() || 'Коллега';
 }
 
 function isImageFile(name) {
@@ -123,6 +152,43 @@ function sortNotes() {
     if (pinDiff !== 0) return pinDiff;
     return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
   });
+}
+
+function normalizeState(rawState) {
+  const normNotes = (rawState.notes || []).map(n => ({
+    ...n,
+    id: String(n.id),
+    parent_id: n.parent_id !== null && n.parent_id !== undefined && n.parent_id !== '' ? String(n.parent_id) : null,
+    title: n.title || '',
+    content: n.content || '',
+    tags: Array.isArray(n.tags) ? n.tags : [],
+    attachments: Array.isArray(n.attachments) ? n.attachments : [],
+    is_pinned: Boolean(n.is_pinned)
+  }));
+
+  const normLinks = (rawState.note_links || []).map(l => ({
+    ...l,
+    id: String(l.id),
+    source_id: String(l.source_id),
+    target_id: String(l.target_id),
+    relation_type: l.relation_type || 'related'
+  }));
+
+  const normGraphs = (rawState.graphs || []).map(g => ({
+    ...g,
+    id: String(g.id),
+    name: g.name || 'Граф',
+    filter_type: g.filter_type || 'custom',
+    filter_value: g.filter_value !== null && g.filter_value !== undefined ? String(g.filter_value) : '',
+    note_ids: Array.isArray(g.note_ids) ? g.note_ids.map(String) : []
+  }));
+
+  const normLocks = new Map();
+  (rawState.locks || []).forEach(lk => {
+    normLocks.set(String(lk.note_id), { ...lk, note_id: String(lk.note_id) });
+  });
+
+  return { normNotes, normLinks, normGraphs, normLocks };
 }
 
 function getNotePathString(note) {
@@ -164,74 +230,206 @@ async function getAttachmentDataUrl(att) {
   }
 }
 
-// --- Локальное хранилище (data/db.json через Tauri) ---
-async function loadAllData() {
+// --- Блокировки и синхронизация по файлам ---
+async function releaseCurrentLock() {
+  if (!activeNoteId || activeNoteReadOnly || !tauriInvoke) return;
+  const idToRelease = activeNoteId;
   try {
-    let raw = '';
-    if (tauriInvoke) {
-      raw = await tauriInvoke('load_db');
-      const dataPath = await tauriInvoke('get_data_dir_path');
-      storageInfoEl.textContent = 'Локальная база';
-      storageInfoEl.title = dataPath;
-    } else {
-      raw = localStorage.getItem('offline_kb_db') || '{"notes":[],"note_links":[],"graphs":[]}';
-    }
-    const parsed = JSON.parse(raw || '{}');
-    notes = Array.isArray(parsed.notes) ? parsed.notes : [];
-    noteLinks = Array.isArray(parsed.note_links) ? parsed.note_links : [];
-    graphs = Array.isArray(parsed.graphs) ? parsed.graphs : [];
-    sortNotes();
+    await tauriInvoke('release_lock', { noteId: idToRelease });
+    locks.delete(idToRelease);
   } catch (err) {
-    console.error(err);
-    statusEl.textContent = 'Ошибка чтения базы';
+    console.error('Ошибка снятия блокировки:', err);
   }
-  refreshUI();
 }
 
-function persistDb() {
-  sortNotes();
-  const payload = JSON.stringify({ notes, note_links: noteLinks, graphs }, null, 2);
-  persistQueue = persistQueue.then(async () => {
+function applyLockUI() {
+  const ro = activeNoteReadOnly;
+  editorFieldsEl.classList.toggle('read-only', ro);
+
+  titleInput.readOnly = ro;
+  tagsInput.readOnly = ro;
+  contentInput.readOnly = ro;
+  parentSelect.disabled = ro;
+  pinBtn.disabled = ro;
+  attachBtn.disabled = ro;
+  deleteBtn.disabled = ro;
+  linkTypeSelect.disabled = ro;
+  linkTargetSelect.disabled = ro;
+  addLinkBtn.disabled = ro;
+
+  if (ro) {
+    modeToggleBtn.style.display = 'none';
+    formatBarEl.style.display = 'none';
+    lockBannerEl.style.display = 'flex';
+    if (activeNoteFreed) {
+      lockBannerEl.className = 'lock-banner freed';
+      lockBannerTextEl.textContent = '🔓 Заметка освободилась — можно перейти к редактированию';
+      lockActionBtn.textContent = '✏️ Редактировать';
+      lockActionBtn.className = 'btn btn-sm';
+    } else {
+      lockBannerEl.className = 'lock-banner';
+      lockBannerTextEl.textContent = `🔒 Редактирует: ${activeNoteLockOwner} — только чтение (текст обновляется автоматически)`;
+      lockActionBtn.textContent = '🔄 Проверить';
+      lockActionBtn.className = 'btn btn-secondary btn-sm';
+    }
+    statusEl.textContent = 'Только чтение';
+  } else {
+    modeToggleBtn.style.display = '';
+    lockBannerEl.style.display = 'none';
+    formatBarEl.style.display = isPreviewMode ? 'none' : 'flex';
+  }
+}
+
+lockActionBtn.onclick = async () => {
+  if (!activeNoteId) return;
+  await selectNote(activeNoteId, true);
+};
+
+async function initApp() {
+  if (tauriInvoke) {
     try {
-      if (tauriInvoke) {
-        await tauriInvoke('save_db', { json: payload });
-      } else {
-        localStorage.setItem('offline_kb_db', payload);
-      }
-      statusEl.textContent = 'Сохранено локально';
+      clientInfo = await tauriInvoke('get_client_info');
+      storageInfoEl.textContent = `👤 ${shortUserName(clientInfo.user_label)}`;
+      storageInfoEl.title = `${clientInfo.user_label}\nПапка базы: ${clientInfo.data_dir}`;
     } catch (err) {
       console.error(err);
-      statusEl.textContent = 'Ошибка сохранения';
     }
-  });
-  return persistQueue;
+  }
+  await syncFromDisk(true);
+
+  // Фоновая синхронизация каждые 3.5 секунды
+  setInterval(() => syncFromDisk(false), 3500);
+
+  // Поддержание своей блокировки каждые 15 секунд
+  setInterval(async () => {
+    if (!tauriInvoke || !activeNoteId || activeNoteReadOnly || isGraphMode) return;
+    try {
+      const ok = await tauriInvoke('heartbeat_lock', { noteId: activeNoteId });
+      if (!ok) {
+        activeNoteReadOnly = true;
+        activeNoteFreed = false;
+        activeNoteLockOwner = locks.get(activeNoteId)?.user || 'другой пользователь';
+        setPreviewMode(true);
+        applyLockUI();
+        statusEl.textContent = 'Блокировка потеряна — чтение';
+        await syncFromDisk(false);
+      }
+    } catch (err) {
+      console.error('Ошибка heartbeat:', err);
+    }
+  }, 15000);
+
+  window.addEventListener('focus', () => syncFromDisk(false));
 }
 
-function refreshUI(skipEditorInputs = false) {
-  renderGraphSelect();
-  renderTagsFilter();
-  renderSidebarTree();
+function buildGraphSignature() {
+  const nSig = notes.map(n => `${n.id}:${n.title}:${n.parent_id}:${n.is_pinned}:${(n.tags || []).join(',')}`).join('|');
+  const lSig = noteLinks.map(l => `${l.id}:${l.source_id}:${l.target_id}:${l.relation_type}`).join('|');
+  const gSig = graphs.map(g => `${g.id}:${g.name}:${g.filter_type}:${g.filter_value}:${(g.note_ids || []).join(',')}`).join('|');
+  return `${activeGraphId}#${activeNoteId}#${graphLinkSourceId}#${nSig}#${lSig}#${gSig}`;
+}
 
-  if (isGraphMode) renderGraph();
+async function syncFromDisk(forceRender = false) {
+  if (isSyncing || !tauriInvoke) return;
+  isSyncing = true;
+  try {
+    const rawState = await tauriInvoke('load_all_state');
+    const { normNotes, normLinks, normGraphs, normLocks } = normalizeState(rawState);
 
-  if (activeNoteId) {
-    const current = notes.find(n => n.id === activeNoteId);
-    if (!current) {
-      closeEditor();
-    } else {
-      updatePinButton(current.is_pinned);
-      renderBreadcrumbs(current);
-      renderParentSelect(current);
-      renderAttachments(current.attachments || []);
-      renderLinksPanel(current);
-      renderNoteGraphsBar(current);
-      if (!skipEditorInputs) {
-        titleInput.value = current.title || '';
-        tagsInput.value = (current.tags || []).join(', ');
-        contentInput.value = current.content || '';
-        if (isPreviewMode) renderPreview();
+    // Если прямо сейчас правим свою заметку с несохранёнными правками, не теряем локальный текст
+    if (activeNoteId && !activeNoteReadOnly && hasUnsavedChanges) {
+      const localActive = notes.find(n => n.id === activeNoteId);
+      const diskIdx = normNotes.findIndex(n => n.id === activeNoteId);
+      if (localActive && diskIdx >= 0) {
+        normNotes[diskIdx] = {
+          ...normNotes[diskIdx],
+          title: titleInput.value,
+          tags: parseTags(tagsInput.value),
+          content: contentInput.value
+        };
       }
     }
+
+    notes = normNotes;
+    noteLinks = normLinks;
+    graphs = normGraphs;
+    locks = normLocks;
+    sortNotes();
+
+    renderGraphSelect();
+    renderTagsFilter();
+    renderSidebarTree();
+
+    if (isGraphMode) {
+      const sig = buildGraphSignature();
+      if (forceRender || sig !== lastGraphSignature) {
+        lastGraphSignature = sig;
+        renderGraph();
+      }
+    }
+
+    if (activeNoteId && !isGraphMode) {
+      const current = notes.find(n => n.id === activeNoteId);
+      if (!current) {
+        activeNoteReadOnly = false;
+        closeEditor();
+      } else {
+        const lk = locks.get(activeNoteId);
+
+        if (!activeNoteReadOnly) {
+          // Проверяем, не забрал ли кто-то заметку после обрыва сети
+          if (lk && lk.client_id !== clientInfo.client_id) {
+            activeNoteReadOnly = true;
+            activeNoteLockOwner = lk.user;
+            activeNoteFreed = false;
+            clearTimeout(saveTimer);
+            hasUnsavedChanges = false;
+            setPreviewMode(true);
+            applyLockUI();
+            renderNoteIntoEditor(current, true);
+          } else {
+            renderBreadcrumbs(current);
+            renderParentSelect(current);
+            renderLinksPanel(current);
+            renderNoteGraphsBar(current);
+          }
+        } else {
+          // В режиме только чтение: отслеживаем статус замка и подтягиваем свежий текст коллеги
+          if (lk && lk.client_id !== clientInfo.client_id) {
+            activeNoteLockOwner = lk.user;
+            activeNoteFreed = false;
+          } else {
+            activeNoteFreed = true;
+          }
+          applyLockUI();
+
+          const stamp = `${current.id}:${current.updated_at}:${(current.attachments || []).length}:${noteLinks.length}`;
+          if (forceRender || stamp !== lastReadOnlyStamp) {
+            lastReadOnlyStamp = stamp;
+            renderNoteIntoEditor(current, true);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Ошибка синхронизации:', err);
+  } finally {
+    isSyncing = false;
+  }
+}
+
+async function saveNoteToDisk(noteObj) {
+  if (!tauriInvoke) return true;
+  try {
+    await tauriInvoke('save_note', {
+      noteId: noteObj.id,
+      json: JSON.stringify(noteObj, null, 2)
+    });
+    return true;
+  } catch (err) {
+    console.error('Ошибка сохранения заметки:', err);
+    statusEl.textContent = String(err).includes('заблокирована') ? 'Заметка занята другим пользователем' : 'Ошибка сохранения';
+    return false;
   }
 }
 
@@ -369,6 +567,15 @@ function renderNoteRow(note, depth, hasChildren) {
   titleDiv.textContent = pinPrefix + (note.title.trim() || 'Без названия') + (count ? ` 📎${count}` : '');
   main.appendChild(titleDiv);
 
+  const lk = locks.get(note.id);
+  if (lk && lk.client_id !== clientInfo.client_id) {
+    const lockBadge = document.createElement('div');
+    lockBadge.className = 'note-lock-badge';
+    lockBadge.textContent = `🔒 ${shortUserName(lk.user)}`;
+    lockBadge.title = `Сейчас редактирует: ${lk.user}`;
+    main.appendChild(lockBadge);
+  }
+
   if ((note.tags || []).length) {
     const tagsDiv = document.createElement('div');
     tagsDiv.className = 'note-item-tags';
@@ -405,7 +612,7 @@ searchInput.addEventListener('input', () => {
 
 // --- Хлебные крошки и смена родительской ветки ---
 function getDescendantIds(noteId) {
-  const result = new Set([noteId]);
+  const result = new Set([String(noteId)]);
   let added = true;
   while (added) {
     added = false;
@@ -457,40 +664,73 @@ function renderParentSelect(note) {
     if (forbidden.has(n.id)) return;
     const opt = document.createElement('option');
     opt.value = n.id;
-    opt.textContent = n.title.trim() || `Заметка #${n.id}`;
+    opt.textContent = n.title.trim() || 'Без названия';
     if (n.id === note.parent_id) opt.selected = true;
     parentSelect.appendChild(opt);
   });
 }
 
 parentSelect.addEventListener('change', async () => {
+  if (activeNoteReadOnly) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current) return;
-  current.parent_id = parentSelect.value ? Number(parentSelect.value) : null;
+  current.parent_id = parentSelect.value || null;
   current.updated_at = new Date().toISOString();
-  await persistDb();
-  refreshUI(true);
+  statusEl.textContent = 'Сохранение...';
+  const ok = await saveNoteToDisk(current);
+  if (ok) {
+    statusEl.textContent = 'Сохранено';
+    sortNotes();
+    renderSidebarTree();
+    renderBreadcrumbs(current);
+  }
 });
 
 // --- Создание, выбор и удаление заметок ---
 async function createNote(parentId = null, initialTitle = '') {
+  await flushPendingSave();
+  await releaseCurrentLock();
+
   const now = new Date().toISOString();
   const newNote = {
-    id: nextId(notes),
+    id: makeId('n'),
     title: initialTitle,
     content: '',
     attachments: [],
     is_pinned: false,
     tags: selectedTags.size > 0 ? [...selectedTags] : [],
-    parent_id: parentId,
+    parent_id: parentId ? String(parentId) : null,
     created_at: now,
     updated_at: now
   };
+
+  if (tauriInvoke) {
+    await tauriInvoke('acquire_lock', { noteId: newNote.id });
+  }
+  const ok = await saveNoteToDisk(newNote);
+  if (!ok) return;
+
   notes.unshift(newNote);
-  await persistDb();
-  setGraphMode(false);
+  activeNoteId = newNote.id;
+  activeNoteReadOnly = false;
+  activeNoteLockOwner = '';
+  activeNoteFreed = false;
+  hasUnsavedChanges = false;
+
+  isGraphMode = false;
+  graphToggleBtn.className = 'btn btn-secondary';
+  graphViewEl.style.display = 'none';
+  graphCreatorEl.style.display = 'none';
+  emptyStateEl.style.display = 'none';
+  editorFieldsEl.style.display = 'flex';
+
   setPreviewMode(false);
-  selectNote(newNote.id);
+  applyLockUI();
+  renderNoteIntoEditor(newNote, true);
+  renderTagsFilter();
+  renderSidebarTree();
+  statusEl.textContent = 'Сохранено';
+  appEl.classList.add('mobile-edit');
   titleInput.focus();
 }
 
@@ -502,61 +742,151 @@ document.getElementById('addChildBtn').onclick = () => {
   }
 };
 
-function selectNote(id) {
-  activeNoteId = id;
-  const note = notes.find(n => n.id === id);
-  if (!note) return;
-
-  setGraphMode(false);
-  emptyStateEl.style.display = 'none';
-  editorFieldsEl.style.display = 'flex';
-  titleInput.value = note.title || '';
-  tagsInput.value = (note.tags || []).join(', ');
-  contentInput.value = note.content || '';
+function renderNoteIntoEditor(note, updateInputs) {
+  if (updateInputs) {
+    titleInput.value = note.title || '';
+    tagsInput.value = (note.tags || []).join(', ');
+    contentInput.value = note.content || '';
+  }
   updatePinButton(note.is_pinned);
   renderBreadcrumbs(note);
   renderParentSelect(note);
   renderAttachments(note.attachments || []);
   renderLinksPanel(note);
   renderNoteGraphsBar(note);
-  if (isPreviewMode) renderPreview();
-  statusEl.textContent = 'Сохранено локально';
+  if (isPreviewMode || activeNoteReadOnly) renderPreview();
+}
+
+async function selectNote(id, forceReacquire = false) {
+  const targetId = String(id);
+  const mySeq = ++selectSeq;
+
+  if (activeNoteId && (activeNoteId !== targetId || forceReacquire)) {
+    await flushPendingSave();
+    if (activeNoteId !== targetId) {
+      await releaseCurrentLock();
+    }
+  }
+
+  // Сначала обновим свежую версию с диска, чтобы увидеть последние правки коллег
+  if (tauriInvoke) {
+    try {
+      const rawState = await tauriInvoke('load_all_state');
+      if (mySeq !== selectSeq) return;
+      const { normNotes, normLinks, normGraphs, normLocks } = normalizeState(rawState);
+      notes = normNotes;
+      noteLinks = normLinks;
+      graphs = normGraphs;
+      locks = normLocks;
+      sortNotes();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  const note = notes.find(n => n.id === targetId);
+  if (!note) return;
+
+  let acquired = true;
+  let ownerUser = '';
+  if (tauriInvoke) {
+    try {
+      const res = await tauriInvoke('acquire_lock', { noteId: targetId });
+      if (mySeq !== selectSeq) return;
+      acquired = Boolean(res.acquired);
+      ownerUser = res.owner_user || '';
+    } catch (err) {
+      console.error('Ошибка захвата блокировки:', err);
+      acquired = false;
+      ownerUser = 'нет доступа на запись';
+    }
+  }
+
+  activeNoteId = targetId;
+  activeNoteReadOnly = !acquired;
+  activeNoteLockOwner = ownerUser;
+  activeNoteFreed = false;
+  hasUnsavedChanges = false;
+  lastReadOnlyStamp = `${note.id}:${note.updated_at}:${(note.attachments || []).length}:${noteLinks.length}`;
+
+  isGraphMode = false;
+  graphToggleBtn.className = 'btn btn-secondary';
+  setGraphLinkMode(false);
+  graphViewEl.style.display = 'none';
+  graphCreatorEl.style.display = 'none';
+  emptyStateEl.style.display = 'none';
+  editorFieldsEl.style.display = 'flex';
+
+  if (activeNoteReadOnly) {
+    setPreviewMode(true);
+  } else if (forceReacquire) {
+    setPreviewMode(false);
+  }
+
+  applyLockUI();
+  renderNoteIntoEditor(note, true);
+  if (!activeNoteReadOnly) statusEl.textContent = 'Сохранено';
   appEl.classList.add('mobile-edit');
   renderSidebarTree();
 }
 
-function closeEditor() {
+async function closeEditor() {
+  await flushPendingSave();
+  await releaseCurrentLock();
   activeNoteId = null;
+  activeNoteReadOnly = false;
+  activeNoteLockOwner = '';
+  activeNoteFreed = false;
   emptyStateEl.style.display = isGraphMode ? 'none' : 'flex';
   editorFieldsEl.style.display = 'none';
   appEl.classList.remove('mobile-edit');
   renderSidebarTree();
 }
 
-document.getElementById('deleteBtn').onclick = async () => {
-  if (!activeNoteId) return;
+deleteBtn.onclick = async () => {
+  if (!activeNoteId || activeNoteReadOnly) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current) return;
   if (!confirm(`Удалить заметку «${current.title.trim() || 'Без названия'}»?`)) return;
 
-  for (const att of (current.attachments || [])) {
-    imageUrlCache.delete(att.path);
-    if (tauriInvoke) {
-      try { await tauriInvoke('delete_file', { relPath: att.path }); } catch {}
+  clearTimeout(saveTimer);
+  hasUnsavedChanges = false;
+  const delId = activeNoteId;
+
+  (current.attachments || []).forEach(att => imageUrlCache.delete(att.path));
+
+  if (tauriInvoke) {
+    try {
+      await tauriInvoke('delete_note', { noteId: delId });
+    } catch (err) {
+      alert('Не удалось удалить заметку: ' + err);
+      return;
+    }
+
+    // Удаляем связанные файлы связей
+    const linksToDelete = noteLinks.filter(l => l.source_id === delId || l.target_id === delId);
+    for (const l of linksToDelete) {
+      try { await tauriInvoke('delete_link', { linkId: l.id }); } catch {}
+    }
+
+    // Убираем заметку из списков графов
+    for (const g of graphs) {
+      if ((g.note_ids || []).includes(delId)) {
+        g.note_ids = g.note_ids.filter(id => id !== delId);
+        try { await tauriInvoke('save_graph', { graphId: g.id, json: JSON.stringify(g, null, 2) }); } catch {}
+      }
     }
   }
 
-  const delId = activeNoteId;
   notes = notes.filter(n => n.id !== delId);
-  notes.forEach(n => { if (n.parent_id === delId) n.parent_id = null; });
   noteLinks = noteLinks.filter(l => l.source_id !== delId && l.target_id !== delId);
-  graphs.forEach(g => {
-    g.note_ids = (g.note_ids || []).filter(id => Number(id) !== delId);
-  });
-
-  closeEditor();
-  await persistDb();
-  refreshUI();
+  activeNoteId = null;
+  activeNoteReadOnly = false;
+  emptyStateEl.style.display = 'flex';
+  editorFieldsEl.style.display = 'none';
+  appEl.classList.remove('mobile-edit');
+  renderTagsFilter();
+  renderSidebarTree();
 };
 
 document.getElementById('backBtn').onclick = () => appEl.classList.remove('mobile-edit');
@@ -570,25 +900,48 @@ function parseTags(str) {
   return [...new Set(str.split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean))];
 }
 
+async function saveActiveNoteNow() {
+  if (!activeNoteId || activeNoteReadOnly) return;
+  const current = notes.find(n => n.id === activeNoteId);
+  if (!current) return;
+
+  current.title = titleInput.value;
+  current.tags = parseTags(tagsInput.value);
+  current.content = contentInput.value;
+  current.updated_at = new Date().toISOString();
+  hasUnsavedChanges = false;
+
+  const ok = await saveNoteToDisk(current);
+  if (ok) {
+    statusEl.textContent = 'Сохранено';
+    sortNotes();
+    renderTagsFilter();
+    renderSidebarTree();
+    renderBreadcrumbs(current);
+    renderNoteGraphsBar(current);
+  }
+}
+
+async function flushPendingSave() {
+  if (!hasUnsavedChanges) return;
+  clearTimeout(saveTimer);
+  await saveActiveNoteNow();
+}
+
 function scheduleSave() {
-  if (!activeNoteId) return;
+  if (!activeNoteId || activeNoteReadOnly) return;
+  hasUnsavedChanges = true;
   statusEl.textContent = 'Сохранение...';
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    const current = notes.find(n => n.id === activeNoteId);
-    if (!current) return;
-    current.title = titleInput.value;
-    current.tags = parseTags(tagsInput.value);
-    current.content = contentInput.value;
-    current.updated_at = new Date().toISOString();
-    await persistDb();
-    refreshUI(true);
-  }, 300);
+  saveTimer = setTimeout(() => {
+    saveActiveNoteNow();
+  }, 400);
 }
 
 titleInput.addEventListener('input', scheduleSave);
 tagsInput.addEventListener('input', scheduleSave);
 contentInput.addEventListener('input', () => {
+  if (activeNoteReadOnly) return;
   scheduleSave();
   const pos = contentInput.selectionStart;
   if (pos >= 2 && contentInput.value.slice(pos - 2, pos) === '[[') {
@@ -603,24 +956,31 @@ function updatePinButton(isPinned) {
 }
 
 pinBtn.onclick = async () => {
+  if (activeNoteReadOnly) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current) return;
   current.is_pinned = !current.is_pinned;
+  current.updated_at = new Date().toISOString();
   updatePinButton(current.is_pinned);
-  await persistDb();
-  refreshUI(true);
+  statusEl.textContent = 'Сохранение...';
+  const ok = await saveNoteToDisk(current);
+  if (ok) {
+    statusEl.textContent = 'Сохранено';
+    sortNotes();
+    renderSidebarTree();
+  }
 };
 
-// --- Парсинг [[Wiki-ссылок]] ---
+// --- Парсинг [[Wiki-ссылок]] (поддержка старых числовых и новых строковых ID) ---
 function parseWikiToken(rawInner) {
-  const idMatch = rawInner.match(/^(.*?)\|id:(\d+)$/);
-  if (idMatch) return { label: idMatch[1].trim(), id: Number(idMatch[2]) };
+  const idMatch = rawInner.match(/^(.*?)\|id:([a-zA-Z0-9_-]+)$/);
+  if (idMatch) return { label: idMatch[1].trim(), id: idMatch[2] };
   return { label: rawInner.trim(), id: null };
 }
 
 function resolveWikiTarget(token) {
   if (token.id) {
-    const byId = notes.find(n => n.id === token.id);
+    const byId = notes.find(n => n.id === String(token.id));
     if (byId) return byId;
   }
   return notes.find(n => (n.title || '').trim().toLowerCase() === token.label.toLowerCase()) || null;
@@ -628,6 +988,7 @@ function resolveWikiTarget(token) {
 
 // --- Окно выбора заметки для [[Wiki-ссылки]] ---
 function openWikiPicker(replaceBrackets = false) {
+  if (activeNoteReadOnly) return;
   wikiReplaceOpenBrackets = replaceBrackets;
   wikiPickerSearch.value = '';
   renderWikiPickerList();
@@ -637,7 +998,7 @@ function openWikiPicker(replaceBrackets = false) {
 
 function closeWikiPicker() {
   wikiPickerModal.style.display = 'none';
-  contentInput.focus();
+  if (!activeNoteReadOnly) contentInput.focus();
 }
 
 function renderWikiPickerList() {
@@ -660,7 +1021,7 @@ function renderWikiPickerList() {
     const item = document.createElement('div');
     item.className = 'picker-item';
     const title = n.title.trim() || 'Без названия';
-    item.innerHTML = `<div class="picker-item-title">${title}</div><div class="picker-item-path">${getNotePathString(n)}</div>`;
+    item.innerHTML = `<div class="picker-item-title">${escapeHtml(title)}</div><div class="picker-item-path">${escapeHtml(getNotePathString(n))}</div>`;
     item.onclick = () => {
       const start = contentInput.selectionStart;
       const end = contentInput.selectionEnd;
@@ -692,14 +1053,17 @@ function setPreviewMode(enabled) {
     renderPreview();
   } else {
     contentInput.style.display = 'block';
-    formatBarEl.style.display = 'flex';
+    formatBarEl.style.display = activeNoteReadOnly ? 'none' : 'flex';
     previewEl.style.display = 'none';
     modeToggleBtn.textContent = '👁 Просмотр';
     modeToggleBtn.className = 'btn btn-secondary';
   }
 }
 
-modeToggleBtn.onclick = () => setPreviewMode(!isPreviewMode);
+modeToggleBtn.onclick = () => {
+  if (activeNoteReadOnly) return;
+  setPreviewMode(!isPreviewMode);
+};
 
 async function renderPreview() {
   let md = contentInput.value || '*Пустая заметка*';
@@ -714,9 +1078,9 @@ async function renderPreview() {
     const token = parseWikiToken(inner);
     const target = resolveWikiTarget(token);
     const cls = target ? 'wiki-link' : 'wiki-link missing';
-    const display = (target ? (target.title.trim() || token.label) : token.label).replace(/"/g, '&quot;');
-    const idAttr = target ? `data-wiki-id="${target.id}"` : (token.id ? `data-wiki-id="${token.id}"` : '');
-    return `<a href="#" class="${cls}" ${idAttr} data-wiki="${token.label.replace(/"/g, '&quot;')}">${display}</a>`;
+    const display = escapeHtml(target ? (target.title.trim() || token.label) : token.label);
+    const idAttr = target ? `data-wiki-id="${escapeHtml(target.id)}"` : (token.id ? `data-wiki-id="${escapeHtml(token.id)}"` : '');
+    return `<a href="#" class="${cls}" ${idAttr} data-wiki="${escapeHtml(token.label)}">${display}</a>`;
   });
 
   previewEl.innerHTML = DOMPurify.sanitize(marked.parse(md), {
@@ -735,8 +1099,12 @@ async function renderPreview() {
   });
 
   previewEl.querySelectorAll('input[type="checkbox"]').forEach((cb, index) => {
-    cb.removeAttribute('disabled');
-    cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
+    if (activeNoteReadOnly) {
+      cb.setAttribute('disabled', 'disabled');
+    } else {
+      cb.removeAttribute('disabled');
+      cb.addEventListener('change', () => toggleCheckboxInMarkdown(index, cb.checked));
+    }
   });
 
   previewEl.querySelectorAll('a').forEach(a => {
@@ -745,7 +1113,7 @@ async function renderPreview() {
     if (wikiId || wikiTitle) {
       a.onclick = (e) => {
         e.preventDefault();
-        const target = resolveWikiTarget({ id: wikiId ? Number(wikiId) : null, label: wikiTitle || '' });
+        const target = resolveWikiTarget({ id: wikiId || null, label: wikiTitle || '' });
         if (target) {
           selectNote(target.id);
         } else if (wikiTitle && confirm(`Заметка «${wikiTitle}» не найдена. Создать её?`)) {
@@ -760,6 +1128,7 @@ async function renderPreview() {
 }
 
 function toggleCheckboxInMarkdown(targetIndex, isChecked) {
+  if (activeNoteReadOnly) return;
   let currentIndex = 0;
   contentInput.value = contentInput.value.replace(/^(\s*[-*+]\s+\[)([ xX])(\])/gm, (match, p1, p2, p3) => {
     if (currentIndex++ === targetIndex) return `${p1}${isChecked ? 'x' : ' '}${p3}`;
@@ -769,6 +1138,7 @@ function toggleCheckboxInMarkdown(targetIndex, isChecked) {
 }
 
 formatBarEl.addEventListener('click', (e) => {
+  if (activeNoteReadOnly) return;
   const btn = e.target.closest('.fmt-btn');
   if (!btn) return;
   const type = btn.dataset.fmt;
@@ -808,7 +1178,7 @@ function renderLinksPanel(note) {
   notes.filter(n => n.id !== note.id).forEach(n => {
     const opt = document.createElement('option');
     opt.value = n.id;
-    opt.textContent = `${n.title.trim() || `Заметка #${n.id}`} (${getNotePathString(n)})`;
+    opt.textContent = `${n.title.trim() || 'Без названия'} (${getNotePathString(n)})`;
     linkTargetSelect.appendChild(opt);
   });
 
@@ -861,15 +1231,16 @@ function appendLinkChip(label, targetNote, linkId) {
   chip.appendChild(typeSpan);
   chip.appendChild(targetSpan);
 
-  if (linkId) {
+  if (linkId && !activeNoteReadOnly) {
     const delBtn = document.createElement('button');
     delBtn.className = 'link-chip-del';
     delBtn.textContent = '×';
     delBtn.title = 'Удалить связь';
     delBtn.onclick = async () => {
+      if (tauriInvoke) await tauriInvoke('delete_link', { linkId });
       noteLinks = noteLinks.filter(l => l.id !== linkId);
-      await persistDb();
-      refreshUI(true);
+      const current = notes.find(n => n.id === activeNoteId);
+      if (current) renderLinksPanel(current);
     };
     chip.appendChild(delBtn);
   }
@@ -878,23 +1249,36 @@ function appendLinkChip(label, targetNote, linkId) {
 }
 
 async function createNoteLink(sourceId, targetId, relationType) {
-  if (sourceId === targetId) return;
-  const exists = noteLinks.some(l => l.source_id === sourceId && l.target_id === targetId && l.relation_type === relationType);
+  const src = String(sourceId);
+  const tgt = String(targetId);
+  if (src === tgt) return;
+  const exists = noteLinks.some(l => l.source_id === src && l.target_id === tgt && l.relation_type === relationType);
   if (exists) return;
-  noteLinks.push({
-    id: nextId(noteLinks),
-    source_id: sourceId,
-    target_id: targetId,
+
+  const newLink = {
+    id: makeId('l'),
+    source_id: src,
+    target_id: tgt,
     relation_type: relationType,
     created_at: new Date().toISOString()
-  });
-  await persistDb();
-  refreshUI(true);
+  };
+  if (tauriInvoke) {
+    await tauriInvoke('save_link', { linkId: newLink.id, json: JSON.stringify(newLink, null, 2) });
+  }
+  noteLinks.push(newLink);
+
+  if (isGraphMode) {
+    lastGraphSignature = buildGraphSignature();
+    renderGraph();
+  } else if (activeNoteId) {
+    const current = notes.find(n => n.id === activeNoteId);
+    if (current) renderLinksPanel(current);
+  }
 }
 
-document.getElementById('addLinkBtn').onclick = async () => {
-  if (!activeNoteId || !linkTargetSelect.value) return;
-  await createNoteLink(activeNoteId, Number(linkTargetSelect.value), linkTypeSelect.value);
+addLinkBtn.onclick = async () => {
+  if (!activeNoteId || activeNoteReadOnly || !linkTargetSelect.value) return;
+  await createNoteLink(activeNoteId, linkTargetSelect.value, linkTypeSelect.value);
 };
 
 // --- Несколько графов, создание и удаление связей на графе ---
@@ -922,22 +1306,28 @@ function updateGraphHint() {
 graphLinkModeBtn.onclick = () => setGraphLinkMode(!isGraphLinkMode);
 graphLinkTypeSelect.addEventListener('change', updateGraphHint);
 
-function setGraphMode(enabled) {
-  isGraphMode = enabled;
-  graphToggleBtn.className = 'btn ' + (enabled ? 'btn-active' : 'btn-secondary');
-  if (!enabled) setGraphLinkMode(false);
-
+async function setGraphMode(enabled) {
   if (enabled) {
+    await flushPendingSave();
+    await releaseCurrentLock();
+    isGraphMode = true;
+    graphToggleBtn.className = 'btn btn-active';
     graphViewEl.style.display = 'flex';
     editorFieldsEl.style.display = 'none';
     emptyStateEl.style.display = 'none';
     appEl.classList.add('mobile-edit');
-    renderGraph();
+    await syncFromDisk(true);
   } else {
+    isGraphMode = false;
+    graphToggleBtn.className = 'btn btn-secondary';
+    setGraphLinkMode(false);
     graphViewEl.style.display = 'none';
     graphCreatorEl.style.display = 'none';
-    if (activeNoteId) editorFieldsEl.style.display = 'flex';
-    else emptyStateEl.style.display = 'flex';
+    if (activeNoteId) {
+      await selectNote(activeNoteId);
+    } else {
+      emptyStateEl.style.display = 'flex';
+    }
   }
 }
 
@@ -945,7 +1335,7 @@ graphToggleBtn.onclick = () => setGraphMode(!isGraphMode);
 document.getElementById('closeGraphBtn').onclick = () => setGraphMode(false);
 
 function renderGraphSelect() {
-  if (activeGraphId !== 'all' && !graphs.some(g => String(g.id) === String(activeGraphId))) {
+  if (activeGraphId !== 'all' && !graphs.some(g => g.id === String(activeGraphId))) {
     activeGraphId = 'all';
   }
   graphSelect.innerHTML = '<option value="all">🌐 Все заметки</option>';
@@ -953,7 +1343,7 @@ function renderGraphSelect() {
     const opt = document.createElement('option');
     opt.value = g.id;
     opt.textContent = `🕸 ${g.name}`;
-    if (String(g.id) === String(activeGraphId)) opt.selected = true;
+    if (g.id === String(activeGraphId)) opt.selected = true;
     graphSelect.appendChild(opt);
   });
   deleteGraphBtn.style.display = activeGraphId === 'all' ? 'none' : 'inline-block';
@@ -962,6 +1352,7 @@ function renderGraphSelect() {
 graphSelect.addEventListener('change', () => {
   activeGraphId = graphSelect.value;
   deleteGraphBtn.style.display = activeGraphId === 'all' ? 'none' : 'inline-block';
+  lastGraphSignature = buildGraphSignature();
   renderGraph();
 });
 
@@ -975,7 +1366,7 @@ function updateGraphFilterInputs() {
     notes.forEach(n => {
       const opt = document.createElement('option');
       opt.value = n.id;
-      opt.textContent = n.title.trim() || `Заметка #${n.id}`;
+      opt.textContent = n.title.trim() || 'Без названия';
       graphFilterValue.appendChild(opt);
     });
   } else if (type === 'tag') {
@@ -995,7 +1386,7 @@ function updateGraphFilterInputs() {
     notes.forEach(n => {
       const label = document.createElement('label');
       label.className = 'graph-note-check';
-      label.innerHTML = `<input type="checkbox" value="${n.id}" /> <span>${(n.title.trim() || 'Без названия')}</span>`;
+      label.innerHTML = `<input type="checkbox" value="${escapeHtml(n.id)}" /> <span>${escapeHtml(n.title.trim() || 'Без названия')}</span>`;
       graphCustomNotesEl.appendChild(label);
     });
   }
@@ -1020,7 +1411,7 @@ document.getElementById('saveGraphBtn').onclick = async () => {
   let note_ids = [];
 
   if (filter_type === 'custom') {
-    note_ids = [...graphCustomNotesEl.querySelectorAll('input:checked')].map(cb => Number(cb.value));
+    note_ids = [...graphCustomNotesEl.querySelectorAll('input:checked')].map(cb => String(cb.value));
     if (!note_ids.length) { alert('Выбери хотя бы одну заметку'); return; }
   } else {
     filter_value = graphFilterValue.value;
@@ -1028,32 +1419,41 @@ document.getElementById('saveGraphBtn').onclick = async () => {
   }
 
   const newGraph = {
-    id: nextId(graphs),
+    id: makeId('g'),
     name,
     filter_type,
     filter_value,
     note_ids,
     created_at: new Date().toISOString()
   };
+
+  if (tauriInvoke) {
+    await tauriInvoke('save_graph', { graphId: newGraph.id, json: JSON.stringify(newGraph, null, 2) });
+  }
   graphs.push(newGraph);
-  activeGraphId = String(newGraph.id);
+  activeGraphId = newGraph.id;
   graphCreatorEl.style.display = 'none';
-  await persistDb();
-  refreshUI(true);
+  renderGraphSelect();
+  lastGraphSignature = buildGraphSignature();
+  renderGraph();
 };
 
 deleteGraphBtn.onclick = async () => {
   if (activeGraphId === 'all') return;
   if (!confirm('Удалить этот граф? (Сами заметки не удалятся)')) return;
-  graphs = graphs.filter(g => String(g.id) !== String(activeGraphId));
+  if (tauriInvoke) {
+    await tauriInvoke('delete_graph', { graphId: String(activeGraphId) });
+  }
+  graphs = graphs.filter(g => g.id !== String(activeGraphId));
   activeGraphId = 'all';
-  await persistDb();
-  refreshUI(true);
+  renderGraphSelect();
+  lastGraphSignature = buildGraphSignature();
+  renderGraph();
 };
 
 function isNoteMatchedByGraphFilter(graph, note) {
   if (graph.filter_type === 'tag') return (note.tags || []).includes(graph.filter_value);
-  if (graph.filter_type === 'branch') return getDescendantIds(Number(graph.filter_value)).has(note.id);
+  if (graph.filter_type === 'branch') return getDescendantIds(graph.filter_value).has(note.id);
   return false;
 }
 
@@ -1067,12 +1467,13 @@ function renderNoteGraphsBar(note) {
   noteGraphsBarEl.appendChild(label);
 
   graphs.forEach(g => {
-    const manualIds = (g.note_ids || []).map(Number);
+    const manualIds = (g.note_ids || []).map(String);
     const isManual = manualIds.includes(note.id);
     const isAuto = isNoteMatchedByGraphFilter(g, note);
 
     const chip = document.createElement('button');
     chip.type = 'button';
+    chip.disabled = activeNoteReadOnly;
     chip.className = 'note-graph-chip' + (isManual ? ' active' : (isAuto ? ' auto' : ''));
     chip.textContent = `🕸 ${g.name}`;
     chip.title = isManual
@@ -1085,22 +1486,27 @@ function renderNoteGraphsBar(note) {
 }
 
 async function toggleNoteInGraph(graphId, noteId) {
-  const g = graphs.find(item => item.id === graphId);
+  if (activeNoteReadOnly) return;
+  const g = graphs.find(item => item.id === String(graphId));
   if (!g) return;
-  const currentIds = (g.note_ids || []).map(Number);
+  const currentIds = (g.note_ids || []).map(String);
   g.note_ids = currentIds.includes(noteId)
     ? currentIds.filter(id => id !== noteId)
     : [...currentIds, noteId];
-  await persistDb();
-  refreshUI(true);
+
+  if (tauriInvoke) {
+    await tauriInvoke('save_graph', { graphId: g.id, json: JSON.stringify(g, null, 2) });
+  }
+  const current = notes.find(n => n.id === activeNoteId);
+  if (current) renderNoteGraphsBar(current);
 }
 
 function getNotesForActiveGraph() {
   if (activeGraphId === 'all') return notes;
-  const g = graphs.find(item => String(item.id) === String(activeGraphId));
+  const g = graphs.find(item => item.id === String(activeGraphId));
   if (!g) return notes;
 
-  const manualSet = new Set((g.note_ids || []).map(Number));
+  const manualSet = new Set((g.note_ids || []).map(String));
   return notes.filter(n => manualSet.has(n.id) || isNoteMatchedByGraphFilter(g, n));
 }
 
@@ -1170,15 +1576,17 @@ function renderGraph() {
 
     networkInstance.on('click', async (params) => {
       if (params.nodes.length) {
-        const clickedId = params.nodes[0];
+        const clickedId = String(params.nodes[0]);
         if (isGraphLinkMode) {
           if (!graphLinkSourceId) {
             graphLinkSourceId = clickedId;
             updateGraphHint();
+            lastGraphSignature = buildGraphSignature();
             renderGraph();
           } else if (graphLinkSourceId === clickedId) {
             graphLinkSourceId = null;
             updateGraphHint();
+            lastGraphSignature = buildGraphSignature();
             renderGraph();
           } else {
             const src = graphLinkSourceId;
@@ -1193,17 +1601,18 @@ function renderGraph() {
       }
 
       if (params.edges.length === 1) {
-        const edgeId = params.edges[0];
-        if (String(edgeId).startsWith('link_')) {
-          const linkId = Number(String(edgeId).replace('link_', ''));
+        const edgeId = String(params.edges[0]);
+        if (edgeId.startsWith('link_')) {
+          const linkId = edgeId.slice('link_'.length);
           const link = noteLinks.find(l => l.id === linkId);
           if (link) {
             const src = notes.find(n => n.id === link.source_id)?.title.trim() || 'Без названия';
             const tgt = notes.find(n => n.id === link.target_id)?.title.trim() || 'Без названия';
             if (confirm(`Удалить связь «${RELATION_LABELS[link.relation_type]}» между «${src}» и «${tgt}»?`)) {
+              if (tauriInvoke) await tauriInvoke('delete_link', { linkId });
               noteLinks = noteLinks.filter(l => l.id !== linkId);
-              await persistDb();
-              refreshUI(true);
+              lastGraphSignature = buildGraphSignature();
+              renderGraph();
             }
           }
         }
@@ -1262,31 +1671,35 @@ function renderAttachments(attachments) {
         }
       });
 
-      const actions = document.createElement('div');
-      actions.className = 'image-card-actions';
-
-      const insertBtn = document.createElement('button');
-      insertBtn.className = 'img-act-btn';
-      insertBtn.textContent = 'В текст';
-      insertBtn.title = 'Вставить картинку в текст Markdown';
-      insertBtn.onclick = (e) => {
-        e.stopPropagation();
-        const pos = contentInput.selectionStart;
-        contentInput.setRangeText(`\n![${att.name}](attachment:${att.path})\n`, pos, pos, 'end');
-        if (isPreviewMode) renderPreview();
-        scheduleSave();
-      };
-
-      const delBtn = document.createElement('button');
-      delBtn.className = 'img-act-btn del';
-      delBtn.textContent = '×';
-      delBtn.title = 'Удалить картинку';
-      delBtn.onclick = (e) => { e.stopPropagation(); removeAttachment(att); };
-
-      actions.appendChild(insertBtn);
-      actions.appendChild(delBtn);
       card.appendChild(img);
-      card.appendChild(actions);
+
+      if (!activeNoteReadOnly) {
+        const actions = document.createElement('div');
+        actions.className = 'image-card-actions';
+
+        const insertBtn = document.createElement('button');
+        insertBtn.className = 'img-act-btn';
+        insertBtn.textContent = 'В текст';
+        insertBtn.title = 'Вставить картинку в текст Markdown';
+        insertBtn.onclick = (e) => {
+          e.stopPropagation();
+          const pos = contentInput.selectionStart;
+          contentInput.setRangeText(`\n![${att.name}](attachment:${att.path})\n`, pos, pos, 'end');
+          if (isPreviewMode) renderPreview();
+          scheduleSave();
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'img-act-btn del';
+        delBtn.textContent = '×';
+        delBtn.title = 'Удалить картинку';
+        delBtn.onclick = (e) => { e.stopPropagation(); removeAttachment(att); };
+
+        actions.appendChild(insertBtn);
+        actions.appendChild(delBtn);
+        card.appendChild(actions);
+      }
+
       imagesGalleryEl.appendChild(card);
     } else {
       const chip = document.createElement('div');
@@ -1302,14 +1715,17 @@ function renderAttachments(attachments) {
       sizeSpan.className = 'attachment-size';
       sizeSpan.textContent = formatSize(att.size);
 
-      const removeBtn = document.createElement('button');
-      removeBtn.className = 'attachment-remove';
-      removeBtn.textContent = '×';
-      removeBtn.onclick = () => removeAttachment(att);
-
       chip.appendChild(link);
       if (att.size) chip.appendChild(sizeSpan);
-      chip.appendChild(removeBtn);
+
+      if (!activeNoteReadOnly) {
+        const removeBtn = document.createElement('button');
+        removeBtn.className = 'attachment-remove';
+        removeBtn.textContent = '×';
+        removeBtn.onclick = () => removeAttachment(att);
+        chip.appendChild(removeBtn);
+      }
+
       attachmentsBarEl.appendChild(chip);
     }
   });
@@ -1325,6 +1741,7 @@ async function openAttachment(att) {
 }
 
 async function removeAttachment(att) {
+  if (activeNoteReadOnly) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current) return;
   imageUrlCache.delete(att.path);
@@ -1333,11 +1750,13 @@ async function removeAttachment(att) {
   }
   current.attachments = (current.attachments || []).filter(a => a.path !== att.path);
   current.updated_at = new Date().toISOString();
-  await persistDb();
-  refreshUI(true);
+  await saveNoteToDisk(current);
+  renderAttachments(current.attachments);
+  renderSidebarTree();
 }
 
 async function uploadFiles(fileList) {
+  if (activeNoteReadOnly) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current || !fileList.length) return;
 
@@ -1373,11 +1792,13 @@ async function uploadFiles(fileList) {
 
   uploadProgressEl.classList.remove('visible');
   current.updated_at = new Date().toISOString();
-  await persistDb();
-  refreshUI(true);
+  await saveNoteToDisk(current);
+  statusEl.textContent = 'Сохранено';
+  renderAttachments(current.attachments);
+  renderSidebarTree();
 }
 
-document.getElementById('attachBtn').onclick = () => fileInput.click();
+attachBtn.onclick = () => { if (!activeNoteReadOnly) fileInput.click(); };
 fileInput.addEventListener('change', () => {
   uploadFiles(fileInput.files);
   fileInput.value = '';
@@ -1386,11 +1807,14 @@ fileInput.addEventListener('change', () => {
 // Drag & Drop на область редактора
 let dragCounter = 0;
 editorFieldsEl.addEventListener('dragenter', (e) => {
+  if (activeNoteReadOnly) return;
   e.preventDefault();
   dragCounter++;
   editorFieldsEl.classList.add('drag-over');
 });
-editorFieldsEl.addEventListener('dragover', (e) => e.preventDefault());
+editorFieldsEl.addEventListener('dragover', (e) => {
+  if (!activeNoteReadOnly) e.preventDefault();
+});
 editorFieldsEl.addEventListener('dragleave', () => {
   dragCounter--;
   if (dragCounter <= 0) {
@@ -1399,6 +1823,7 @@ editorFieldsEl.addEventListener('dragleave', () => {
   }
 });
 editorFieldsEl.addEventListener('drop', (e) => {
+  if (activeNoteReadOnly) return;
   e.preventDefault();
   dragCounter = 0;
   editorFieldsEl.classList.remove('drag-over');
@@ -1407,7 +1832,7 @@ editorFieldsEl.addEventListener('drop', (e) => {
 
 // Вставка скриншотов через Ctrl + V
 document.addEventListener('paste', (e) => {
-  if (!activeNoteId || isGraphMode) return;
+  if (!activeNoteId || activeNoteReadOnly || isGraphMode) return;
   const items = e.clipboardData?.items;
   if (!items) return;
 
@@ -1430,5 +1855,4 @@ document.addEventListener('paste', (e) => {
   }
 });
 
-// Старт приложения
-loadAllData();
+initApp();
