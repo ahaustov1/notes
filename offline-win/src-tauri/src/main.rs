@@ -639,4 +639,4 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Ошибка запуска приложения");
-    }
+                  }
