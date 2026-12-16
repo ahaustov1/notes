@@ -17,6 +17,7 @@ let isGraphMode = false;
 let isGraphLinkMode = false;
 let graphLinkSourceId = null;
 let collapsedIds = new Set();
+let navStack = [];
 let saveTimer = null;
 let realtimeChannel = null;
 let networkInstance = null;
@@ -125,6 +126,13 @@ async function getSignedUrl(path) {
   return data.signedUrl;
 }
 
+function navigateToNote(targetId) {
+  if (activeNoteId && activeNoteId !== targetId) {
+    navStack.push({ type: 'note', id: activeNoteId });
+  }
+  selectNote(targetId);
+}
+
 // --- Авторизация ---
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -153,6 +161,7 @@ db.auth.onAuthStateChange((event, session) => {
     notes = [];
     noteLinks = [];
     graphs = [];
+    navStack = [];
     selectedTags.clear();
     activeGraphId = 'all';
     closeEditor();
@@ -367,13 +376,17 @@ function renderNoteRow(note, depth, hasChildren) {
   addChildBtn.onclick = (e) => {
     e.stopPropagation();
     collapsedIds.delete(note.id);
+    navStack = [];
     createNote(note.id);
   };
 
   row.appendChild(toggleBtn);
   row.appendChild(main);
   row.appendChild(addChildBtn);
-  row.onclick = () => selectNote(note.id);
+  row.onclick = () => {
+    navStack = [];
+    selectNote(note.id);
+  };
   notesListEl.appendChild(row);
 }
 
@@ -422,7 +435,7 @@ function renderBreadcrumbs(note) {
     item.textContent = n.title.trim() || 'Без названия';
     if (idx < path.length - 1) {
       item.className = 'crumb-link';
-      item.onclick = () => selectNote(n.id);
+      item.onclick = () => navigateToNote(n.id);
     }
     breadcrumbsEl.appendChild(item);
   });
@@ -473,10 +486,15 @@ async function createNote(parentId = null) {
   }
 }
 
-document.getElementById('newNoteBtn').onclick = () => createNote(null);
+document.getElementById('newNoteBtn').onclick = () => {
+  navStack = [];
+  createNote(null);
+};
+
 document.getElementById('addChildBtn').onclick = () => {
   if (activeNoteId) {
     collapsedIds.delete(activeNoteId);
+    navStack.push({ type: 'note', id: activeNoteId });
     createNote(activeNoteId);
   }
 };
@@ -518,12 +536,18 @@ document.getElementById('deleteBtn').onclick = async () => {
   const paths = (current?.attachments || []).map(a => a.path);
   if (paths.length) await db.storage.from(BUCKET).remove(paths);
   await db.from('notes').delete().eq('id', activeNoteId);
+  navStack = [];
   closeEditor();
   loadAllData();
 };
 
-document.getElementById('backBtn').onclick = () => appEl.classList.remove('mobile-edit');
+document.getElementById('backBtn').onclick = () => {
+  navStack = [];
+  appEl.classList.remove('mobile-edit');
+};
+
 document.getElementById('graphBackBtn').onclick = () => {
+  navStack = [];
   setGraphMode(false);
   appEl.classList.remove('mobile-edit');
 };
@@ -720,7 +744,7 @@ async function renderPreview() {
         e.preventDefault();
         const target = resolveWikiTarget({ id: wikiId ? Number(wikiId) : null, label: wikiTitle || '' });
         if (target) {
-          selectNote(target.id);
+          navigateToNote(target.id);
         } else if (wikiTitle && confirm(`Заметка «${wikiTitle}» не найдена. Создать её?`)) {
           createNoteWithTitle(wikiTitle);
         }
@@ -733,6 +757,7 @@ async function renderPreview() {
 }
 
 async function createNoteWithTitle(title) {
+  const prevId = activeNoteId;
   const { data, error } = await db
     .from('notes')
     .insert([{ title, content: '', attachments: [], is_pinned: false, tags: [], parent_id: activeNoteId }])
@@ -740,6 +765,7 @@ async function createNoteWithTitle(title) {
     .single();
   if (!error && data) {
     notes.unshift(data);
+    if (prevId) navStack.push({ type: 'note', id: prevId });
     selectNote(data.id);
   }
 }
@@ -842,7 +868,7 @@ function appendLinkChip(label, targetNote, linkId) {
   const targetSpan = document.createElement('span');
   targetSpan.className = 'link-chip-target';
   targetSpan.textContent = targetNote.title.trim() || 'Без названия';
-  targetSpan.onclick = () => selectNote(targetNote.id);
+  targetSpan.onclick = () => navigateToNote(targetNote.id);
 
   chip.appendChild(typeSpan);
   chip.appendChild(targetSpan);
@@ -920,7 +946,10 @@ function setGraphMode(enabled) {
 }
 
 graphToggleBtn.onclick = () => setGraphMode(!isGraphMode);
-document.getElementById('closeGraphBtn').onclick = () => setGraphMode(false);
+document.getElementById('closeGraphBtn').onclick = () => {
+  setGraphMode(false);
+  if (window.innerWidth <= 760) appEl.classList.remove('mobile-edit');
+};
 
 function renderGraphSelect() {
   if (activeGraphId !== 'all' && !graphs.some(g => String(g.id) === String(activeGraphId))) {
@@ -1170,6 +1199,7 @@ function renderGraph() {
             await createNoteLink(src, clickedId, graphLinkTypeSelect.value);
           }
         } else {
+          navStack.push({ type: 'graph' });
           selectNote(clickedId);
         }
         return;
@@ -1423,6 +1453,69 @@ document.addEventListener('paste', (e) => {
   }
 });
 
-if ('serviceWorker' in navigator) {
+// --- Обработка системного жеста/кнопки «Назад» в Android (Capacitor) ---
+function handleSystemBack() {
+  if (lightboxModal.style.display !== 'none') {
+    closeLightbox();
+    return true;
+  }
+  if (wikiPickerModal.style.display !== 'none') {
+    closeWikiPicker();
+    return true;
+  }
+  if (tagsDropdownEl.classList.contains('open')) {
+    tagsDropdownEl.classList.remove('open');
+    return true;
+  }
+  if (graphCreatorEl.style.display !== 'none') {
+    graphCreatorEl.style.display = 'none';
+    return true;
+  }
+
+  if (isGraphMode) {
+    if (isGraphLinkMode) {
+      setGraphLinkMode(false);
+      return true;
+    }
+    setGraphMode(false);
+    appEl.classList.remove('mobile-edit');
+    return true;
+  }
+
+  if (navStack.length > 0) {
+    const prev = navStack.pop();
+    if (prev.type === 'graph') {
+      setGraphMode(true);
+      return true;
+    }
+    if (prev.type === 'note' && notes.some(n => n.id === prev.id)) {
+      selectNote(prev.id);
+      return true;
+    }
+  }
+
+  if (window.innerWidth <= 760 && appEl.classList.contains('mobile-edit')) {
+    appEl.classList.remove('mobile-edit');
+    return true;
+  }
+
+  return false;
+}
+
+if (window.Capacitor?.Plugins?.App) {
+  const CapApp = window.Capacitor.Plugins.App;
+  CapApp.addListener('backButton', () => {
+    const handled = handleSystemBack();
+    if (!handled) {
+      if (typeof CapApp.minimizeApp === 'function') {
+        CapApp.minimizeApp();
+      } else {
+        CapApp.exitApp();
+      }
+    }
+  });
+}
+
+if ('serviceWorker' in navigator && !window.Capacitor) {
   navigator.serviceWorker.register('sw.js');
 }
