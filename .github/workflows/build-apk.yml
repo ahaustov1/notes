@@ -1,0 +1,59 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Установить Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Установить зависимости Capacitor
+        run: npm install
+
+      - name: Подготовить веб-файлы
+        run: |
+          mkdir -p www
+          cp index.html style.css app.js manifest.json sw.js icon.svg www/
+
+      - name: Конвертировать icon.svg в PNG для Android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
+          mkdir -p assets
+          rsvg-convert -w 1024 -h 1024 icon.svg -o assets/icon-only.png
+          cp assets/icon-only.png assets/icon-foreground.png
+
+      - name: Создать Android-проект и сгенерировать иконки
+        run: |
+          npx cap add android
+          npx @capacitor/assets generate --android --iconBackgroundColor '#1e1e1e' --splashBackgroundColor '#181818'
+          npx cap sync android
+
+      - name: Собрать APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Сохранить готовый APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: baza-znaniy-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
