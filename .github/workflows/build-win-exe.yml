@@ -1,0 +1,132 @@
+name: Build Offline Windows EXE
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'offline-win/**'
+      - 'style.css'
+      - 'icon.svg'
+      - '.github/workflows/build-win-exe.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачать код репозитория
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Установить Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Подготовить офлайн-файлы и скачать библиотеки
+        shell: bash
+        run: |
+          mkdir -p offline-win/dist/vendor
+          cp offline-win/index.html offline-win/app.js offline-win/dist/
+          cp style.css icon.svg offline-win/dist/
+          curl -fsSL https://cdn.jsdelivr.net/npm/marked/marked.min.js -o offline-win/dist/vendor/marked.min.js
+          curl -fsSL https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js -o offline-win/dist/vendor/purify.min.js
+          curl -fsSL https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js -o offline-win/dist/vendor/vis-network.min.js
+
+      - name: Создать конфиги Tauri v2
+        shell: bash
+        run: |
+          mkdir -p offline-win/src-tauri/capabilities
+
+          cat << 'EOF' > offline-win/src-tauri/Cargo.toml
+          [package]
+          name = "baza_znaniy"
+          version = "1.0.0"
+          edition = "2021"
+
+          [[bin]]
+          name = "BazaZnaniy"
+          path = "src/main.rs"
+
+          [build-dependencies]
+          tauri-build = { version = "2", features = [] }
+
+          [dependencies]
+          tauri = { version = "2", features = [] }
+          serde = { version = "1", features = ["derive"] }
+          serde_json = "1"
+          base64 = "0.22"
+          EOF
+
+          cat << 'EOF' > offline-win/src-tauri/build.rs
+          fn main() {
+              tauri_build::build()
+          }
+          EOF
+
+          cat << 'EOF' > offline-win/src-tauri/capabilities/default.json
+          {
+            "$schema": "../gen/schemas/desktop-schema.json",
+            "identifier": "default",
+            "description": "Default capability for main window",
+            "windows": ["main"],
+            "permissions": [
+              "core:default"
+            ]
+          }
+          EOF
+
+          cat << 'EOF' > offline-win/src-tauri/tauri.conf.json
+          {
+            "$schema": "https://schema.tauri.app/config/2",
+            "productName": "BazaZnaniy",
+            "version": "1.0.0",
+            "identifier": "ru.mynotes.kb.offline",
+            "build": {
+              "frontendDist": "../dist"
+            },
+            "app": {
+              "withGlobalTauri": true,
+              "windows": [
+                {
+                  "title": "База знаний (Автономная)",
+                  "width": 1200,
+                  "height": 800,
+                  "minWidth": 720,
+                  "minHeight": 500,
+                  "resizable": true
+                }
+              ],
+              "security": {
+                "csp": null
+              }
+            },
+            "bundle": {
+              "active": true,
+              "icon": [
+                "icons/32x32.png",
+                "icons/128x128.png",
+                "icons/128x128@2x.png",
+                "icons/icon.ico"
+              ]
+            }
+          }
+          EOF
+
+      - name: Сгенерировать иконки и собрать портативный EXE
+        shell: bash
+        run: |
+          cd offline-win
+          npm init -y
+          npm install --save-dev @tauri-apps/cli@2
+          npx tauri icon ../icon.svg
+          npx tauri build --no-bundle
+
+      - name: Сохранить готовый EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: BazaZnaniy-Windows-Offline
+          path: offline-win/src-tauri/target/release/BazaZnaniy.exe
