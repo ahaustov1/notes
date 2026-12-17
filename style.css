@@ -284,10 +284,10 @@ body {
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 12px;
-  max-width: 170px;
+  max-width: 185px;
 }
 .width-picker input[type="number"] {
-  width: 64px;
+  width: 66px;
   background: #242424;
   color: #e4e4e4;
   border: 1px solid #333;
@@ -514,11 +514,11 @@ body {
   overflow: auto;
   position: relative;
   background: #121212;
-  padding: 0;
+  -webkit-overflow-scrolling: touch;
 }
 .note-sheet {
   position: relative;
-  width: 850px;
+  width: 1800px;
   min-height: 100%;
   margin: 0 auto;
   background: #181818;
@@ -690,7 +690,7 @@ body {
   pointer-events: auto;
   border: 1.5px solid #383838;
   border-radius: 8px;
-  background: #202020;
+  background: #141414;
   user-select: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
@@ -729,13 +729,21 @@ body {
 .obj-tb-btn:hover { background: #3b82f6; color: #fff; }
 .obj-tb-btn.del:hover { background: #ef4444; }
 
-/* Картинка на листе */
-.canvas-obj-image { overflow: visible; touch-action: none; cursor: grab; }
-.canvas-obj-image:active { cursor: grabbing; }
+/* Картинка на листе: без обрезки, свайп прокручивает вид пока не выделена */
+.canvas-obj-image {
+  overflow: visible;
+  touch-action: pan-x pan-y;
+  cursor: pointer;
+}
+.canvas-obj-image.selected {
+  touch-action: none;
+  cursor: grab;
+}
+.canvas-obj-image.selected:active { cursor: grabbing; }
 .canvas-obj-image img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 6px;
   display: block;
   pointer-events: none;
@@ -750,11 +758,15 @@ body {
   padding: 8px 6px;
   text-align: center;
   gap: 5px;
-  touch-action: none;
-  cursor: grab;
+  touch-action: pan-x pan-y;
+  cursor: pointer;
   background: #23262e;
 }
-.canvas-obj-file:active { cursor: grabbing; }
+.canvas-obj-file.selected {
+  touch-action: none;
+  cursor: grab;
+}
+.canvas-obj-file.selected:active { cursor: grabbing; }
 .obj-file-icon { font-size: 30px; line-height: 1; pointer-events: none; }
 .obj-file-ext {
   font-size: 10px;
@@ -786,15 +798,19 @@ body {
   background: #2a2e38;
   border-bottom: 1px solid #383d4a;
   border-radius: 6px 6px 0 0;
-  cursor: grab;
-  touch-action: none;
+  cursor: pointer;
+  touch-action: pan-x pan-y;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
+.canvas-obj-text.selected .obj-drag-bar {
+  touch-action: none;
+  cursor: grab;
+}
+.canvas-obj-text.selected .obj-drag-bar:active { cursor: grabbing; }
 .obj-drag-bar::after { content: ''; width: 28px; height: 3px; border-radius: 2px; background: #555e70; }
-.obj-drag-bar:active { cursor: grabbing; }
 .obj-text-body {
   flex: 1;
   padding: 7px 9px;
