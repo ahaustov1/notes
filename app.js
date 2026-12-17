@@ -5,6 +5,8 @@ const BUCKET = 'note-files';
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 marked.setOptions({ breaks: true, gfm: true });
 
+const isTouchDevice = window.matchMedia('(pointer: coarse)').matches || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+
 let notes = [];
 let noteLinks = [];
 let graphs = [];
@@ -22,8 +24,8 @@ let realtimeChannel = null;
 let networkInstance = null;
 
 // Состояние единого редактора и холста
-const STANDARD_WIDTHS = [680, 850, 1100, 1400];
-let currentPageWidth = 850;
+const STANDARD_WIDTHS = [420, 1800];
+let currentPageWidth = window.innerWidth <= 760 ? 420 : 1800;
 let canvasObjects = [];
 let canvasArrows = [];
 let selectedObjId = null;
@@ -127,9 +129,13 @@ function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function getDefaultPageWidth() {
+  return window.innerWidth <= 760 ? 420 : 1800;
+}
+
 function clampPageWidth(val) {
-  const num = Math.round(Number(val) || 850);
-  return Math.max(360, Math.min(2400, num));
+  const num = Math.round(Number(val) || getDefaultPageWidth());
+  return Math.max(320, Math.min(2400, num));
 }
 
 function isImageFile(name) {
@@ -192,15 +198,92 @@ function navigateToNote(targetId) {
   selectNote(targetId);
 }
 
-// --- Формат хранения заметки v2 (WYSIWYG HTML + pageWidth + объекты + стрелки) ---
+// --- Двойное нажатие для открытия клавиатуры на сенсорных экранах ---
+function placeCaretAtPoint(clientX, clientY, fallbackEl) {
+  let range = null;
+  if (document.caretRangeFromPoint) {
+    range = document.caretRangeFromPoint(clientX, clientY);
+  } else if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(clientX, clientY);
+    if (pos) {
+      range = document.createRange();
+      range.setStart(pos.offsetNode, pos.offset);
+      range.collapse(true);
+    }
+  }
+  const sel = window.getSelection();
+  if (range && fallbackEl.contains(range.startContainer)) {
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } else {
+    range = document.createRange();
+    range.selectNodeContents(fallbackEl);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+}
+
+function setupDoubleTapEdit(el) {
+  if (!isTouchDevice) {
+    el.contentEditable = 'true';
+    return;
+  }
+
+  el.contentEditable = 'false';
+  let downX = 0;
+  let downY = 0;
+  let lastTapTime = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
+
+  el.addEventListener('pointerdown', (e) => {
+    downX = e.clientX;
+    downY = e.clientY;
+  });
+
+  el.addEventListener('pointerup', (e) => {
+    if (el.isContentEditable) return;
+    if (e.target.closest('input[type="checkbox"], .wiki-link, a, button')) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 12) {
+      lastTapTime = 0;
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTapTime < 420 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 40) {
+      lastTapTime = 0;
+      el.contentEditable = 'true';
+      el.focus();
+      placeCaretAtPoint(e.clientX, e.clientY, el);
+    } else {
+      lastTapTime = now;
+      lastTapX = e.clientX;
+      lastTapY = e.clientY;
+    }
+  });
+
+  el.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (document.activeElement !== el) {
+        el.contentEditable = 'false';
+      }
+    }, 120);
+  });
+}
+
+setupDoubleTapEdit(noteEditorEl);
+
+// --- Формат хранения заметки v2 ---
 function parseNoteContent(raw) {
-  if (!raw) return { html: '', pageWidth: 850, objects: [], arrows: [] };
+  const defWidth = getDefaultPageWidth();
+  if (!raw) return { html: '', pageWidth: defWidth, objects: [], arrows: [] };
   if (typeof raw === 'string' && raw.startsWith('{"__kb_v":2')) {
     try {
       const parsed = JSON.parse(raw);
       return {
         html: parsed.html || '',
-        pageWidth: clampPageWidth(parsed.pageWidth || 850),
+        pageWidth: clampPageWidth(parsed.pageWidth || defWidth),
         objects: Array.isArray(parsed.objects) ? parsed.objects : [],
         arrows: Array.isArray(parsed.arrows) ? parsed.arrows : []
       };
@@ -253,7 +336,7 @@ function parseNoteContent(raw) {
       li.replaceWith(row);
     }
   });
-  return { html: tmp.innerHTML, pageWidth: 850, objects: legacyObjects, arrows: [] };
+  return { html: tmp.innerHTML, pageWidth: defWidth, objects: legacyObjects, arrows: [] };
 }
 
 function sanitizeRichHtml(html) {
@@ -341,7 +424,15 @@ function applyPageWidth(width, shouldClampObjects = false) {
     let changed = false;
     canvasObjects.forEach(o => {
       const maxW = Math.max(80, currentPageWidth - 16);
-      if (o.w > maxW) { o.w = maxW; changed = true; }
+      if (o.w > maxW) {
+        if (o.type === 'image' && o.ratio) {
+          o.w = maxW;
+          o.h = Math.max(60, Math.round(o.w / o.ratio));
+        } else {
+          o.w = maxW;
+        }
+        changed = true;
+      }
       if (o.x + o.w > currentPageWidth - 4) {
         o.x = Math.max(4, currentPageWidth - o.w - 4);
         changed = true;
@@ -469,7 +560,6 @@ async function loadAllData() {
         noteEditorEl.contains(activeEl) ||
         objectsLayerEl.contains(activeEl);
 
-      // Не перерисовываем лист, если это наш же сохранённый контент или пользователь работает с листом
       if (!isUserBusy && current.content !== lastSyncedContent) {
         titleInput.value = current.title || '';
         tagsInput.value = (current.tags || []).join(', ');
@@ -714,7 +804,7 @@ parentSelect.addEventListener('change', async () => {
 // --- Создание, выбор и удаление заметок ---
 async function createNote(parentId = null, initialTitle = '') {
   const initialTags = selectedTags.size > 0 ? [...selectedTags] : [];
-  const emptyV2 = JSON.stringify({ __kb_v: 2, pageWidth: 850, html: '', objects: [], arrows: [] });
+  const emptyV2 = JSON.stringify({ __kb_v: 2, pageWidth: getDefaultPageWidth(), html: '', objects: [], arrows: [] });
   const { data, error } = await db
     .from('notes')
     .insert([{ title: initialTitle, content: emptyV2, attachments: [], is_pinned: false, tags: initialTags, parent_id: parentId }])
@@ -726,7 +816,7 @@ async function createNote(parentId = null, initialTitle = '') {
     setGraphMode(false);
     renderTagsFilter();
     selectNote(data.id);
-    titleInput.focus();
+    if (!isTouchDevice) titleInput.focus();
   }
 }
 
@@ -742,6 +832,7 @@ document.getElementById('addChildBtn').onclick = () => {
 function loadNoteIntoSheet(note) {
   const data = parseNoteContent(note.content);
   lastSyncedContent = note.content || '';
+  if (isTouchDevice) noteEditorEl.contentEditable = 'false';
   noteEditorEl.innerHTML = sanitizeRichHtml(data.html);
   canvasObjects = data.objects;
   canvasArrows = data.arrows;
@@ -869,6 +960,7 @@ function saveCurrentSelection() {
 
 function restoreSelection() {
   const target = lastEditableEl || noteEditorEl;
+  if (!target.isContentEditable) target.contentEditable = 'true';
   target.focus();
   if (savedRange) {
     const sel = window.getSelection();
@@ -1029,7 +1121,7 @@ function applyFormat(type) {
   scheduleSave();
 }
 
-formatBarEl.addEventListener('mousedown', (e) => {
+formatBarEl.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.fmt-btn[data-fmt]')) e.preventDefault();
 });
 formatBarEl.addEventListener('click', (e) => {
@@ -1174,7 +1266,6 @@ function getSheetCoords(clientX, clientY) {
 }
 
 function addCanvasObject(obj) {
-  // Гарантируем, что объект помещается в текущую ширину листа
   obj.w = Math.min(obj.w, Math.max(80, currentPageWidth - 16));
   obj.x = Math.max(4, Math.min(obj.x, currentPageWidth - obj.w - 4));
   canvasObjects.push(obj);
@@ -1194,7 +1285,7 @@ addTextBlockBtn.onclick = () => {
   addCanvasObject({
     id: uid('obj'),
     type: 'text',
-    x: 28 + offset,
+    x: 24 + offset,
     y: Math.round(scrollY + 48 + offset),
     w: 220,
     h: 110,
@@ -1210,13 +1301,14 @@ function placeAttachmentOnSheet(att) {
   addCanvasObject({
     id: uid('obj'),
     type: isImg ? 'image' : 'file',
-    x: 28 + offset,
+    x: 24 + offset,
     y: Math.round(scrollY + 48 + offset),
-    w: isImg ? 240 : 110,
-    h: isImg ? 170 : 110,
+    w: isImg ? Math.min(260, currentPageWidth - 40) : 110,
+    h: isImg ? 180 : 110,
     path: att.path,
     name: att.name,
-    size: att.size || 0
+    size: att.size || 0,
+    ratioApplied: false
   });
   attDropdownEl.classList.remove('open');
 }
@@ -1279,6 +1371,14 @@ function createCanvasArrow(fromId, fromAnchor, toId, toAnchor) {
   renderCanvasObjects();
   renderCanvasArrows();
   scheduleSave();
+}
+
+function selectObject(objId) {
+  selectedObjId = objId;
+  selectedArrowId = null;
+  updateArrowToolbar();
+  document.querySelectorAll('.canvas-obj').forEach(n => n.classList.toggle('selected', n.dataset.objId === objId));
+  renderCanvasArrows();
 }
 
 function renderCanvasObjects() {
@@ -1353,6 +1453,19 @@ function renderCanvasObjects() {
       const img = document.createElement('img');
       img.alt = obj.name || '';
       img.draggable = false;
+      img.onload = () => {
+        if (img.naturalWidth && img.naturalHeight) {
+          const ratio = img.naturalWidth / img.naturalHeight;
+          obj.ratio = ratio;
+          if (!obj.ratioApplied) {
+            obj.ratioApplied = true;
+            obj.h = Math.max(60, Math.round(obj.w / ratio));
+            el.style.height = `${obj.h}px`;
+            renderCanvasArrows();
+            updateSheetBounds();
+          }
+        }
+      };
       getSignedUrl(obj.path).then(url => { if (url) img.src = url; });
       el.appendChild(img);
       attachMoveHandler(el, el, obj);
@@ -1373,20 +1486,16 @@ function renderCanvasObjects() {
     } else if (obj.type === 'text') {
       const dragBar = document.createElement('div');
       dragBar.className = 'obj-drag-bar';
-      dragBar.title = 'Потяни, чтобы переместить блок';
+      dragBar.title = 'Сначала выдели блок, затем тяни за верхнюю полосу';
       const body = document.createElement('div');
       body.className = 'obj-text-body';
-      body.contentEditable = 'true';
       body.dataset.objId = obj.id;
       body.innerHTML = sanitizeRichHtml(obj.html || '');
-      body.addEventListener('pointerdown', (e) => {
-        e.stopPropagation();
+      setupDoubleTapEdit(body);
+
+      body.addEventListener('pointerup', (e) => {
         if (selectedObjId !== obj.id) {
-          selectedObjId = obj.id;
-          selectedArrowId = null;
-          updateArrowToolbar();
-          document.querySelectorAll('.canvas-obj').forEach(n => n.classList.toggle('selected', n.dataset.objId === obj.id));
-          renderCanvasArrows();
+          selectObject(obj.id);
         }
       });
       body.addEventListener('input', () => {
@@ -1424,20 +1533,38 @@ function renderCanvasObjects() {
   });
 }
 
+// Сначала выбор тапом/кликом (свайп прокручивает лист), перемещение — только после выделения
 function attachMoveHandler(handleEl, objEl, obj) {
   handleEl.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.resize-handle') || e.target.closest('.anchor-dot') || e.target.closest('.obj-toolbar')) return;
     if (isArrowConnectMode) return;
+
+    // Если объект ещё не выделен — НЕ блокируем свайп/прокрутку, а выделяем только по короткому тапу/клику
+    if (selectedObjId !== obj.id) {
+      const downX = e.clientX;
+      const downY = e.clientY;
+      const downTime = Date.now();
+
+      const onTapUp = (ev) => {
+        window.removeEventListener('pointerup', onTapUp);
+        window.removeEventListener('pointercancel', onTapCancel);
+        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) < 10 && (Date.now() - downTime) < 500) {
+          selectObject(obj.id);
+        }
+      };
+      const onTapCancel = () => {
+        window.removeEventListener('pointerup', onTapUp);
+        window.removeEventListener('pointercancel', onTapCancel);
+      };
+
+      window.addEventListener('pointerup', onTapUp);
+      window.addEventListener('pointercancel', onTapCancel);
+      return;
+    }
+
+    // Объект уже выделен — перетаскиваем
     e.stopPropagation();
     e.preventDefault();
-
-    if (selectedObjId !== obj.id) {
-      selectedObjId = obj.id;
-      selectedArrowId = null;
-      updateArrowToolbar();
-      document.querySelectorAll('.canvas-obj').forEach(n => n.classList.toggle('selected', n.dataset.objId === obj.id));
-      renderCanvasArrows();
-    }
 
     isInteracting = true;
     let moved = false;
@@ -1477,6 +1604,7 @@ function attachMoveHandler(handleEl, objEl, obj) {
   });
 }
 
+// Изменение размера за уголки (для картинок — строго с сохранением соотношения сторон)
 function attachResizeHandler(handleEl, objEl, obj, corner) {
   handleEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
@@ -1487,6 +1615,7 @@ function attachResizeHandler(handleEl, objEl, obj, corner) {
     const startY = e.clientY;
     const { x: origX, y: origY, w: origW, h: origH } = obj;
     const minSize = obj.type === 'file' ? 74 : 80;
+    const imgRatio = obj.type === 'image' ? (obj.ratio || (origW / origH)) : null;
     handleEl.setPointerCapture(e.pointerId);
 
     const onMove = (ev) => {
@@ -1496,21 +1625,43 @@ function attachResizeHandler(handleEl, objEl, obj, corner) {
       resized = true;
       let nx = origX, ny = origY, nw = origW, nh = origH;
 
-      if (corner.includes('e')) {
-        nw = Math.max(minSize, Math.min(currentPageWidth - origX - 4, origW + dx));
-      }
-      if (corner.includes('s')) {
-        nh = Math.max(minSize, origH + dy);
-      }
-      if (corner.includes('w')) {
+      if (imgRatio) {
         const rightEdge = origX + origW;
-        nx = Math.max(4, Math.min(rightEdge - minSize, origX + dx));
-        nw = rightEdge - nx;
-      }
-      if (corner.includes('n')) {
         const bottomEdge = origY + origH;
-        ny = Math.max(4, Math.min(bottomEdge - minSize, origY + dy));
-        nh = bottomEdge - ny;
+        const maxW = corner.includes('e') ? (currentPageWidth - origX - 4) : (rightEdge - 4);
+        const rawW = corner.includes('e') ? (origW + dx) : (origW - dx);
+
+        nw = Math.max(minSize, Math.min(maxW, rawW));
+        nh = nw / imgRatio;
+
+        if (nh < minSize) {
+          nh = minSize;
+          nw = Math.min(maxW, nh * imgRatio);
+        }
+        if (corner.includes('n') && bottomEdge - nh < 4) {
+          nh = Math.max(minSize, bottomEdge - 4);
+          nw = Math.min(maxW, nh * imgRatio);
+        }
+
+        nx = corner.includes('w') ? (rightEdge - nw) : origX;
+        ny = corner.includes('n') ? (bottomEdge - nh) : origY;
+      } else {
+        if (corner.includes('e')) {
+          nw = Math.max(minSize, Math.min(currentPageWidth - origX - 4, origW + dx));
+        }
+        if (corner.includes('s')) {
+          nh = Math.max(minSize, origH + dy);
+        }
+        if (corner.includes('w')) {
+          const rightEdge = origX + origW;
+          nx = Math.max(4, Math.min(rightEdge - minSize, origX + dx));
+          nw = rightEdge - nx;
+        }
+        if (corner.includes('n')) {
+          const bottomEdge = origY + origH;
+          ny = Math.max(4, Math.min(bottomEdge - minSize, origY + dy));
+          nh = bottomEdge - ny;
+        }
       }
 
       obj.x = Math.round(nx);
@@ -1676,7 +1827,6 @@ function renderCanvasArrows(tempLine = null) {
       arrowLabelsLayerEl.appendChild(labelChip);
     }
 
-    // Ручка изгиба для выбранной стрелки — обновляет кривую на месте без перерисовки DOM
     if (isSel) {
       const bend = document.createElement('div');
       bend.className = 'arrow-bend-handle';
