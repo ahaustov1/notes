@@ -105,9 +105,8 @@
       <!-- Пустое состояние -->
       <div class="empty-state" id="emptyState">Выбери заметку, создай новую или открой 🕸 Граф</div>
 
-      <!-- Редактор заметки -->
+      <!-- Единый редактор заметки -->
       <div id="editorFields" class="editor-fields" style="display: none;">
-        <!-- Оверлей для Drag & Drop -->
         <div class="drop-overlay" id="dropOverlay">Отпустите файлы для загрузки в заметку</div>
 
         <div class="editor-toolbar">
@@ -115,15 +114,12 @@
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
             <button class="btn btn-secondary" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
-            <button class="btn btn-secondary" id="modeToggleBtn" title="Переключить просмотр Markdown">👁 Просмотр</button>
             <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
-            <button class="btn btn-secondary" id="attachBtn" title="Прикрепить файл (или Ctrl+V / перетаскивание)">📎</button>
             <button class="btn btn-danger" id="deleteBtn">Удалить</button>
           </div>
         </div>
 
-        <!-- Хлебные крошки и выбор родительской ветки -->
         <div class="meta-bar">
           <div class="breadcrumbs" id="breadcrumbs"></div>
           <label class="parent-picker">
@@ -146,21 +142,58 @@
           </div>
         </div>
 
-        <div class="images-gallery" id="imagesGallery"></div>
-        <div class="attachments-bar" id="attachmentsBar"></div>
-
+        <!-- Панель инструментов редактирования + компактный список файлов -->
         <div class="format-bar" id="formatBar">
-          <button class="fmt-btn" data-fmt="bold" title="Жирный"><b>B</b></button>
-          <button class="fmt-btn" data-fmt="italic" title="Курсив"><i>I</i></button>
-          <button class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
-          <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
-          <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
-          <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
-          <button class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[Ссылка]]</button>
+          <button type="button" class="fmt-btn" data-fmt="bold" title="Жирный (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="fmt-btn" data-fmt="italic" title="Курсив (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
+          <button type="button" class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
+          <button type="button" class="fmt-btn" data-fmt="list" title="Список">• Список</button>
+          <button type="button" class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt;</button>
+          <button type="button" class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[Ссылка]]</button>
+
+          <span class="fmt-sep"></span>
+
+          <button type="button" class="fmt-btn fmt-accent" id="addTextBlockBtn" title="Добавить перемещаемый текстовый блок">+ Блок</button>
+          <button type="button" class="fmt-btn fmt-accent" id="arrowModeBtn" title="Соединить объекты стрелкой (тап по двум точкам)">↗ Стрелка</button>
+
+          <!-- Выпадающий список прикреплённых файлов -->
+          <div class="att-dropdown" id="attDropdown">
+            <button type="button" class="fmt-btn fmt-att-btn" id="attDropdownBtn" title="Прикреплённые файлы">
+              📎 Файлы <span class="att-count" id="attDropdownCount">0</span> ▾
+            </button>
+            <div class="att-dropdown-menu" id="attDropdownMenu"></div>
+          </div>
         </div>
 
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Введи [[ для выбора ссылки на заметку, Ctrl+V — вставить скриншот."></textarea>
-        <div class="markdown-preview" id="markdownPreview"></div>
+        <!-- Подсказка режима рисования стрелки -->
+        <div class="canvas-hint" id="canvasHint" style="display: none;"></div>
+
+        <!-- Панель редактирования выбранной стрелки -->
+        <div class="arrow-toolbar" id="arrowToolbar" style="display: none;">
+          <span class="arrow-toolbar-title">Стрелка:</span>
+          <input type="text" id="arrowLabelInput" class="arrow-label-input" placeholder="Текст над стрелкой..." />
+          <div class="arrow-colors" id="arrowColors">
+            <button type="button" class="color-dot" data-color="#3b82f6" style="background:#3b82f6;" title="Синий"></button>
+            <button type="button" class="color-dot" data-color="#f59e0b" style="background:#f59e0b;" title="Оранжевый"></button>
+            <button type="button" class="color-dot" data-color="#10b981" style="background:#10b981;" title="Зелёный"></button>
+            <button type="button" class="color-dot" data-color="#ef4444" style="background:#ef4444;" title="Красный"></button>
+            <button type="button" class="color-dot" data-color="#9ca3af" style="background:#9ca3af;" title="Серый"></button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="arrowStraightBtn" title="Сбросить изгиб">Выпрямить</button>
+          <button type="button" class="btn btn-danger btn-sm" id="arrowDeleteBtn">Удалить</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="arrowDoneBtn">✕</button>
+        </div>
+
+        <!-- Единый лист заметки: текст + плавающие объекты + SVG-стрелки -->
+        <div class="note-sheet-scroll" id="noteSheetScroll">
+          <div class="note-sheet" id="noteSheet">
+            <div class="note-editor" id="noteEditor" contenteditable="true" spellcheck="true" data-placeholder="Текст заметки... Введи [[ для ссылки на заметку, Ctrl+V — вставить скриншот."></div>
+            <svg class="arrows-layer" id="arrowsLayer"></svg>
+            <div class="arrow-labels-layer" id="arrowLabelsLayer"></div>
+            <div class="objects-layer" id="objectsLayer"></div>
+          </div>
+        </div>
 
         <!-- Панель связей и зависимостей -->
         <div class="links-panel" id="linksPanel">
