@@ -260,12 +260,12 @@ body {
 }
 .editor-fields.drag-over .drop-overlay { display: flex; }
 
-/* Хлебные крошки и выбор родителя */
+/* Хлебные крошки, выбор ширины листа и родителя */
 .meta-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 5px 18px;
+  padding: 5px 16px;
   background: #1b1b1b;
   border-bottom: 1px solid #262626;
   gap: 10px;
@@ -275,16 +275,29 @@ body {
 .breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: #888; }
 .crumb-link { color: #93c5fd; cursor: pointer; }
 .crumb-link:hover { text-decoration: underline; }
-.parent-picker { display: flex; align-items: center; gap: 6px; color: #888; }
-.parent-picker select {
+.meta-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.parent-picker, .width-picker { display: flex; align-items: center; gap: 5px; color: #888; }
+.parent-picker select, .width-picker select {
   background: #242424;
   color: #e4e4e4;
   border: 1px solid #333;
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 12px;
-  max-width: 190px;
+  max-width: 170px;
 }
+.width-picker input[type="number"] {
+  width: 64px;
+  background: #242424;
+  color: #e4e4e4;
+  border: 1px solid #333;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 12px;
+  outline: none;
+}
+.width-picker input[type="number"]:focus { border-color: #3b82f6; }
+.width-unit { color: #666; font-size: 11px; }
 
 .title-input { background: transparent; border: none; color: #fff; font-size: 21px; font-weight: 600; padding: 10px 18px 2px; outline: none; }
 .tags-input { background: transparent; border: none; color: #93c5fd; font-size: 12px; padding: 2px 18px 6px; outline: none; }
@@ -426,35 +439,62 @@ body {
 .att-mini-btn:hover { background: #3b82f6; color: #fff; border-color: #3b82f6; }
 .att-mini-btn.del:hover { background: #ef4444; border-color: #ef4444; }
 
-/* Подсказка стрелок и панель редактирования стрелки */
-.canvas-hint {
-  background: rgba(59, 130, 246, 0.16);
-  border-bottom: 1px solid #2563eb;
-  color: #93c5fd;
-  padding: 6px 16px;
-  font-size: 12px;
+/* Контейнер листа + плавающие оверлеи (без смещения текста) */
+.sheet-container {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
+
+.canvas-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  background: rgba(24, 34, 52, 0.95);
+  border: 1px solid #3b82f6;
+  color: #bfdbfe;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  z-index: 45;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  text-align: center;
+}
+
 .arrow-toolbar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 6px 14px;
-  background: #20242c;
-  border-bottom: 1px solid #334155;
+  padding: 7px 12px;
+  background: rgba(28, 32, 42, 0.96);
+  border: 1px solid #3b82f6;
+  border-radius: 10px;
   font-size: 12px;
+  z-index: 46;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
 }
 .arrow-toolbar-title { color: #93c5fd; font-weight: 600; }
 .arrow-label-input {
-  background: #16181d;
+  background: #14171f;
   border: 1px solid #3b4252;
   color: #fff;
   border-radius: 5px;
   padding: 4px 8px;
   font-size: 12px;
-  min-width: 160px;
+  min-width: 140px;
   flex: 1;
-  max-width: 280px;
+  max-width: 240px;
   outline: none;
 }
 .arrow-label-input:focus { border-color: #3b82f6; }
@@ -468,17 +508,22 @@ body {
 }
 .color-dot.active { border-color: #fff; transform: scale(1.1); }
 
-/* Единый лист заметки (WYSIWYG + плавающий слой + SVG стрелки) */
+/* Единый лист заметки с фиксированной шириной и горизонтальной прокруткой */
 .note-sheet-scroll {
   flex: 1;
   overflow: auto;
   position: relative;
-  background: #181818;
+  background: #121212;
+  padding: 0;
 }
 .note-sheet {
   position: relative;
-  min-width: 100%;
+  width: 850px;
   min-height: 100%;
+  margin: 0 auto;
+  background: #181818;
+  border-left: 1px solid #262626;
+  border-right: 1px solid #262626;
 }
 
 /* Основной WYSIWYG-текст */
@@ -486,7 +531,7 @@ body {
   position: relative;
   z-index: 1;
   min-height: 100%;
-  padding: 16px 20px 120px;
+  padding: 16px 22px 140px;
   color: #d4d4d4;
   font-size: 15px;
   line-height: 1.65;
@@ -578,7 +623,7 @@ body {
 .arrow-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: 20;
+  stroke-width: 22;
   pointer-events: stroke;
   cursor: pointer;
 }
@@ -600,7 +645,7 @@ body {
 .arrow-label-chip {
   position: absolute;
   transform: translate(-50%, -100%);
-  background: rgba(24, 24, 24, 0.9);
+  background: rgba(24, 24, 24, 0.92);
   border: 1px solid #3a3a3a;
   color: #e4e4e4;
   font-size: 12px;
@@ -617,8 +662,8 @@ body {
 }
 .arrow-bend-handle {
   position: absolute;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   transform: translate(-50%, -50%);
   background: #f59e0b;
   border: 2px solid #fff;
@@ -628,9 +673,9 @@ body {
   touch-action: none;
   box-shadow: 0 2px 8px rgba(0,0,0,0.5);
 }
-.arrow-bend-handle:active { cursor: grabbing; }
+.arrow-bend-handle:active { cursor: grabbing; transform: translate(-50%, -50%) scale(1.15); }
 
-/* Слой плавающих объектов (картинки, текстовые блоки, иконки файлов) */
+/* Слой плавающих объектов */
 .objects-layer {
   position: absolute;
   top: 0;
@@ -685,11 +730,7 @@ body {
 .obj-tb-btn.del:hover { background: #ef4444; }
 
 /* Картинка на листе */
-.canvas-obj-image {
-  overflow: visible;
-  touch-action: none;
-  cursor: grab;
-}
+.canvas-obj-image { overflow: visible; touch-action: none; cursor: grab; }
 .canvas-obj-image:active { cursor: grabbing; }
 .canvas-obj-image img {
   width: 100%;
@@ -739,13 +780,9 @@ body {
 }
 
 /* Плавающий текстовый блок */
-.canvas-obj-text {
-  display: flex;
-  flex-direction: column;
-  background: rgba(30, 32, 38, 0.94);
-}
+.canvas-obj-text { display: flex; flex-direction: column; background: rgba(30, 32, 38, 0.94); }
 .obj-drag-bar {
-  height: 18px;
+  height: 20px;
   background: #2a2e38;
   border-bottom: 1px solid #383d4a;
   border-radius: 6px 6px 0 0;
@@ -756,13 +793,7 @@ body {
   justify-content: center;
   flex-shrink: 0;
 }
-.obj-drag-bar::after {
-  content: '';
-  width: 28px;
-  height: 3px;
-  border-radius: 2px;
-  background: #555e70;
-}
+.obj-drag-bar::after { content: ''; width: 28px; height: 3px; border-radius: 2px; background: #555e70; }
 .obj-drag-bar:active { cursor: grabbing; }
 .obj-text-body {
   flex: 1;
@@ -775,11 +806,7 @@ body {
   user-select: text;
   word-wrap: break-word;
 }
-.obj-text-body:empty::before {
-  content: 'Текст блока...';
-  color: #666;
-  pointer-events: none;
-}
+.obj-text-body:empty::before { content: 'Текст блока...'; color: #666; pointer-events: none; }
 
 /* Уголки изменения размера (4 угла) */
 .resize-handle {
@@ -820,8 +847,6 @@ body {
   background: #f59e0b;
   transform: translate(-50%, -50%) scale(1.25);
 }
-/* Когда объект выделен, угловые точки стрелок чуть смещены внутрь от resize-уголков,
-   а в режиме рисования стрелки — ровно по углам */
 .anchor-dot.a-nw { top: 0; left: 0; }
 .anchor-dot.a-n  { top: 0; left: 50%; }
 .anchor-dot.a-ne { top: 0; left: 100%; }
@@ -831,8 +856,6 @@ body {
 .anchor-dot.a-sw { top: 100%; left: 0; }
 .anchor-dot.a-w  { top: 50%; left: 0; }
 
-/* Когда выделен (не в режиме стрелки), прячем угловые anchor-dot чтобы не перекрывать resize-handle,
-   либо показываем их сразу при включении режима стрелки / тянем за середины сторон */
 .canvas-obj.selected:not(.force-anchors) .anchor-dot.a-nw,
 .canvas-obj.selected:not(.force-anchors) .anchor-dot.a-ne,
 .canvas-obj.selected:not(.force-anchors) .anchor-dot.a-sw,
@@ -949,5 +972,5 @@ body {
   .resize-handle.rh-ne { top: -9px; right: -9px; }
   .resize-handle.rh-sw { bottom: -9px; left: -9px; }
   .resize-handle.rh-se { bottom: -9px; right: -9px; }
-  .arrow-bend-handle { width: 24px; height: 24px; }
+  .arrow-bend-handle { width: 26px; height: 26px; }
 }
