@@ -24,7 +24,7 @@ let realtimeChannel = null;
 let networkInstance = null;
 
 // Состояние единого редактора и холста
-const STANDARD_WIDTHS = [420, 1800];
+const STANDARD_WIDTHS = [420, 1800, 3600];
 let currentPageWidth = window.innerWidth <= 760 ? 420 : 1800;
 let canvasObjects = [];
 let canvasArrows = [];
@@ -84,10 +84,17 @@ const noteGraphsBarEl = document.getElementById('noteGraphsBar');
 const formatBarEl = document.getElementById('formatBar');
 const addTextBlockBtn = document.getElementById('addTextBlockBtn');
 const arrowModeBtn = document.getElementById('arrowModeBtn');
-const attDropdownEl = document.getElementById('attDropdown');
 const attDropdownBtn = document.getElementById('attDropdownBtn');
 const attDropdownCountEl = document.getElementById('attDropdownCount');
 const attDropdownMenuEl = document.getElementById('attDropdownMenu');
+const mobileAttBtn = document.getElementById('mobileAttBtn');
+const mobileAttCountEl = document.getElementById('mobileAttCount');
+const mobileSettingsBtn = document.getElementById('mobileSettingsBtn');
+const mobileSettingsDrawerEl = document.getElementById('mobileSettingsDrawer');
+const mobileSettingsCloseBtn = document.getElementById('mobileSettingsCloseBtn');
+const mobileAddChildBtn = document.getElementById('mobileAddChildBtn');
+const mobilePinBtn = document.getElementById('mobilePinBtn');
+const mobileDeleteBtn = document.getElementById('mobileDeleteBtn');
 
 const canvasHintEl = document.getElementById('canvasHint');
 const arrowToolbarEl = document.getElementById('arrowToolbar');
@@ -135,7 +142,7 @@ function getDefaultPageWidth() {
 
 function clampPageWidth(val) {
   const num = Math.round(Number(val) || getDefaultPageWidth());
-  return Math.max(320, Math.min(2400, num));
+  return Math.max(320, Math.min(3600, num));
 }
 
 function isImageFile(name) {
@@ -197,6 +204,66 @@ function navigateToNote(targetId) {
   }
   selectNote(targetId);
 }
+
+// --- Шторка свойств на мобильном и выпадающее меню файлов ---
+function openMobileSettings() {
+  closeAttachmentsMenu();
+  mobileSettingsDrawerEl.classList.add('open');
+}
+
+function closeMobileSettings() {
+  mobileSettingsDrawerEl.classList.remove('open');
+}
+
+mobileSettingsBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (mobileSettingsDrawerEl.classList.contains('open')) closeMobileSettings();
+  else openMobileSettings();
+});
+
+mobileSettingsCloseBtn.addEventListener('click', closeMobileSettings);
+mobileSettingsDrawerEl.addEventListener('click', (e) => {
+  if (e.target === mobileSettingsDrawerEl) closeMobileSettings();
+});
+
+function closeAttachmentsMenu() {
+  attDropdownMenuEl.classList.remove('open');
+}
+
+function toggleAttachmentsMenu(triggerBtn) {
+  if (attDropdownMenuEl.classList.contains('open')) {
+    closeAttachmentsMenu();
+    return;
+  }
+  closeMobileSettings();
+  const rect = triggerBtn.getBoundingClientRect();
+  attDropdownMenuEl.style.top = `${Math.min(window.innerHeight - 120, Math.round(rect.bottom + 6))}px`;
+  if (window.innerWidth <= 760) {
+    attDropdownMenuEl.style.left = '8px';
+    attDropdownMenuEl.style.right = '8px';
+    attDropdownMenuEl.style.width = 'auto';
+  } else {
+    attDropdownMenuEl.style.left = 'auto';
+    attDropdownMenuEl.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`;
+    attDropdownMenuEl.style.width = '310px';
+  }
+  attDropdownMenuEl.classList.add('open');
+}
+
+attDropdownBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleAttachmentsMenu(attDropdownBtn);
+});
+
+mobileAttBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleAttachmentsMenu(mobileAttBtn);
+});
+
+window.addEventListener('resize', () => {
+  closeAttachmentsMenu();
+  if (window.innerWidth > 760) closeMobileSettings();
+});
 
 // --- Двойное нажатие для открытия клавиатуры на сенсорных экранах ---
 function placeCaretAtPoint(clientX, clientY, fallbackEl) {
@@ -577,7 +644,9 @@ tagsDropdownBtn.addEventListener('click', (e) => {
 
 document.addEventListener('click', (e) => {
   if (!tagsDropdownEl.contains(e.target)) tagsDropdownEl.classList.remove('open');
-  if (!attDropdownEl.contains(e.target)) attDropdownEl.classList.remove('open');
+  if (!attDropdownMenuEl.contains(e.target) && !attDropdownBtn.contains(e.target) && !mobileAttBtn.contains(e.target)) {
+    closeAttachmentsMenu();
+  }
 });
 
 function renderTagsFilter() {
@@ -820,14 +889,17 @@ async function createNote(parentId = null, initialTitle = '') {
   }
 }
 
+function addChildNote() {
+  if (!activeNoteId) return;
+  closeMobileSettings();
+  collapsedIds.delete(activeNoteId);
+  navStack.push({ type: 'note', id: activeNoteId });
+  createNote(activeNoteId);
+}
+
 document.getElementById('newNoteBtn').onclick = () => { navStack = []; createNote(null); };
-document.getElementById('addChildBtn').onclick = () => {
-  if (activeNoteId) {
-    collapsedIds.delete(activeNoteId);
-    navStack.push({ type: 'note', id: activeNoteId });
-    createNote(activeNoteId);
-  }
-};
+document.getElementById('addChildBtn').onclick = addChildNote;
+mobileAddChildBtn.onclick = addChildNote;
 
 function loadNoteIntoSheet(note) {
   const data = parseNoteContent(note.content);
@@ -851,6 +923,8 @@ function selectNote(id) {
   const note = notes.find(n => n.id === id);
   if (!note) return;
 
+  closeMobileSettings();
+  closeAttachmentsMenu();
   setGraphMode(false);
   emptyStateEl.style.display = 'none';
   editorFieldsEl.style.display = 'flex';
@@ -871,25 +945,36 @@ function selectNote(id) {
 function closeEditor() {
   activeNoteId = null;
   lastSyncedContent = null;
+  closeMobileSettings();
+  closeAttachmentsMenu();
   emptyStateEl.style.display = isGraphMode ? 'none' : 'flex';
   editorFieldsEl.style.display = 'none';
   appEl.classList.remove('mobile-edit');
   renderSidebarTree();
 }
 
-document.getElementById('deleteBtn').onclick = async () => {
+async function deleteCurrentNote() {
   if (!activeNoteId) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!confirm(`Удалить заметку «${current?.title.trim() || 'Без названия'}»?`)) return;
+  closeMobileSettings();
   const paths = (current?.attachments || []).map(a => a.path);
   if (paths.length) await db.storage.from(BUCKET).remove(paths);
   await db.from('notes').delete().eq('id', activeNoteId);
   navStack = [];
   closeEditor();
   loadAllData();
-};
+}
 
-document.getElementById('backBtn').onclick = () => { navStack = []; appEl.classList.remove('mobile-edit'); };
+document.getElementById('deleteBtn').onclick = deleteCurrentNote;
+mobileDeleteBtn.onclick = deleteCurrentNote;
+
+document.getElementById('backBtn').onclick = () => {
+  closeMobileSettings();
+  closeAttachmentsMenu();
+  navStack = [];
+  appEl.classList.remove('mobile-edit');
+};
 document.getElementById('graphBackBtn').onclick = () => { navStack = []; setGraphMode(false); appEl.classList.remove('mobile-edit'); };
 
 // --- Автосохранение ---
@@ -924,11 +1009,13 @@ tagsInput.addEventListener('input', scheduleSave);
 
 // --- Закрепление ---
 function updatePinButton(isPinned) {
-  pinBtn.className = 'btn ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
+  pinBtn.className = 'btn desktop-only ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
   pinBtn.title = isPinned ? 'Открепить' : 'Закрепить заметку';
+  mobilePinBtn.className = 'btn btn-sm ' + (isPinned ? 'btn-pinned' : 'btn-secondary');
+  mobilePinBtn.textContent = isPinned ? '📌 Открепить' : '📌 Закрепить';
 }
 
-pinBtn.onclick = async () => {
+async function togglePinCurrentNote() {
   if (!activeNoteId) return;
   const current = notes.find(n => n.id === activeNoteId);
   if (!current) return;
@@ -936,7 +1023,10 @@ pinBtn.onclick = async () => {
   updatePinButton(nextPinned);
   await db.from('notes').update({ is_pinned: nextPinned }).eq('id', activeNoteId);
   loadAllData();
-};
+}
+
+pinBtn.onclick = togglePinCurrentNote;
+mobilePinBtn.onclick = togglePinCurrentNote;
 
 // --- Единый WYSIWYG-редактор ---
 function saveCurrentSelection() {
@@ -1310,7 +1400,7 @@ function placeAttachmentOnSheet(att) {
     size: att.size || 0,
     ratioApplied: false
   });
-  attDropdownEl.classList.remove('open');
+  closeAttachmentsMenu();
 }
 
 function deleteCanvasObject(objId) {
@@ -1336,7 +1426,7 @@ function setArrowConnectMode(enabled, startInfo = null) {
   } else {
     canvasHintEl.style.display = 'block';
     canvasHintEl.textContent = startInfo
-      ? 'Теперь выбери синюю точку на ВТОРОМ объекте (или нажми ↗ Стрелка для отмены).'
+      ? 'Теперь выбери синюю точку на ВТОРОМ объекте (или нажми ↗ для отмены).'
       : 'Режим стрелки: нажми на синюю точку ПЕРВОГО объекта, затем на точку ВТОРОГО (или потяни из точки).';
   }
   renderCanvasObjects();
@@ -1493,7 +1583,7 @@ function renderCanvasObjects() {
       body.innerHTML = sanitizeRichHtml(obj.html || '');
       setupDoubleTapEdit(body);
 
-      body.addEventListener('pointerup', (e) => {
+      body.addEventListener('pointerup', () => {
         if (selectedObjId !== obj.id) {
           selectObject(obj.id);
         }
@@ -1539,7 +1629,6 @@ function attachMoveHandler(handleEl, objEl, obj) {
     if (e.target.closest('.resize-handle') || e.target.closest('.anchor-dot') || e.target.closest('.obj-toolbar')) return;
     if (isArrowConnectMode) return;
 
-    // Если объект ещё не выделен — НЕ блокируем свайп/прокрутку, а выделяем только по короткому тапу/клику
     if (selectedObjId !== obj.id) {
       const downX = e.clientX;
       const downY = e.clientY;
@@ -1562,7 +1651,6 @@ function attachMoveHandler(handleEl, objEl, obj) {
       return;
     }
 
-    // Объект уже выделен — перетаскиваем
     e.stopPropagation();
     e.preventDefault();
 
@@ -1956,14 +2044,10 @@ document.getElementById('arrowDoneBtn').onclick = () => {
   renderCanvasArrows();
 };
 
-// --- Компактный выпадающий список файлов в панели инструментов ---
-attDropdownBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  attDropdownEl.classList.toggle('open');
-});
-
+// --- Компактный выпадающий список файлов ---
 function renderAttachmentsDropdown(attachments) {
   attDropdownCountEl.textContent = attachments.length;
+  mobileAttCountEl.textContent = attachments.length;
   attDropdownMenuEl.innerHTML = '';
 
   const uploadBtn = document.createElement('button');
@@ -1971,7 +2055,7 @@ function renderAttachmentsDropdown(attachments) {
   uploadBtn.className = 'att-upload-btn';
   uploadBtn.textContent = '+ Загрузить файл или картинку';
   uploadBtn.onclick = () => {
-    attDropdownEl.classList.remove('open');
+    closeAttachmentsMenu();
     fileInput.click();
   };
   attDropdownMenuEl.appendChild(uploadBtn);
@@ -2022,6 +2106,7 @@ function renderAttachmentsDropdown(attachments) {
     viewBtn.textContent = '👁';
     viewBtn.title = 'Открыть';
     viewBtn.onclick = async () => {
+      closeAttachmentsMenu();
       if (isImageFile(att.name)) {
         const url = await getSignedUrl(att.path);
         if (url) openLightbox(url, att.name);
@@ -2320,6 +2405,8 @@ function setGraphMode(enabled) {
   if (!enabled) setGraphLinkMode(false);
 
   if (enabled) {
+    closeMobileSettings();
+    closeAttachmentsMenu();
     graphViewEl.style.display = 'flex';
     editorFieldsEl.style.display = 'none';
     emptyStateEl.style.display = 'none';
@@ -2606,6 +2693,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (lightboxModal.style.display !== 'none') { closeLightbox(); return; }
     if (wikiPickerModal.style.display !== 'none') { closeWikiPicker(); return; }
+    if (attDropdownMenuEl.classList.contains('open')) { closeAttachmentsMenu(); return; }
+    if (mobileSettingsDrawerEl.classList.contains('open')) { closeMobileSettings(); return; }
     if (isArrowConnectMode) { setArrowConnectMode(false); return; }
     if (selectedObjId || selectedArrowId) {
       selectedObjId = null;
@@ -2621,7 +2710,8 @@ document.addEventListener('keydown', (e) => {
 function handleSystemBack() {
   if (lightboxModal.style.display !== 'none') { closeLightbox(); return true; }
   if (wikiPickerModal.style.display !== 'none') { closeWikiPicker(); return true; }
-  if (attDropdownEl.classList.contains('open')) { attDropdownEl.classList.remove('open'); return true; }
+  if (attDropdownMenuEl.classList.contains('open')) { closeAttachmentsMenu(); return true; }
+  if (mobileSettingsDrawerEl.classList.contains('open')) { closeMobileSettings(); return true; }
   if (tagsDropdownEl.classList.contains('open')) { tagsDropdownEl.classList.remove('open'); return true; }
   if (graphCreatorEl.style.display !== 'none') { graphCreatorEl.style.display = 'none'; return true; }
   if (isArrowConnectMode) { setArrowConnectMode(false); return true; }
