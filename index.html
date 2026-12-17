@@ -109,40 +109,25 @@
       <div id="editorFields" class="editor-fields" style="display: none;">
         <div class="drop-overlay" id="dropOverlay">Отпустите файлы для загрузки в заметку</div>
 
-        <div class="editor-toolbar">
-          <button class="btn btn-back" id="backBtn">← Список</button>
+        <div class="editor-toolbar note-main-toolbar">
+          <button class="btn btn-back" id="backBtn">←<span class="desktop-only-text"> Список</span></button>
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
-            <button class="btn btn-secondary" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
-            <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
-            <input type="file" id="fileInput" multiple hidden />
-            <button class="btn btn-danger" id="deleteBtn">Удалить</button>
-          </div>
-        </div>
+            <!-- Мобильные компактные кнопки в шапке -->
+            <button type="button" class="btn btn-secondary mobile-only mobile-att-btn" id="mobileAttBtn" title="Прикреплённые файлы">
+              📎 <span class="att-count" id="mobileAttCount">0</span>
+            </button>
+            <button type="button" class="btn btn-secondary mobile-only" id="mobileSettingsBtn" title="Свойства заметки">⚙</button>
 
-        <div class="meta-bar">
-          <div class="breadcrumbs" id="breadcrumbs"></div>
-          <div class="meta-controls">
-            <label class="width-picker" title="Ширина листа этой заметки">
-              <span>Лист:</span>
-              <select id="pageWidthPreset">
-                <option value="420">Узкий — телефон (420)</option>
-                <option value="1800">Широкий — ПК (1800)</option>
-                <option value="custom">Свой</option>
-              </select>
-              <input type="number" id="pageWidthInput" min="320" max="2400" step="10" value="1800" />
-              <span class="width-unit">px</span>
-            </label>
-            <label class="parent-picker">
-              <span>Ветка:</span>
-              <select id="parentSelect"></select>
-            </label>
+            <!-- Кнопки верхней панели на ПК -->
+            <button class="btn btn-secondary desktop-only" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
+            <button class="btn btn-secondary desktop-only" id="pinBtn" title="Закрепить заметку">📌</button>
+            <input type="file" id="fileInput" multiple hidden />
+            <button class="btn btn-danger desktop-only" id="deleteBtn">Удалить</button>
           </div>
         </div>
 
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
-        <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
-        <div class="note-graphs-bar" id="noteGraphsBar"></div>
 
         <div class="upload-progress" id="uploadProgress">
           <div class="upload-progress-header">
@@ -154,27 +139,25 @@
           </div>
         </div>
 
-        <!-- Панель инструментов редактирования + компактный список файлов -->
+        <!-- Панель инструментов редактирования + кнопка файлов (на ПК) -->
         <div class="format-bar" id="formatBar">
           <button type="button" class="fmt-btn" data-fmt="bold" title="Жирный (Ctrl+B)"><b>B</b></button>
           <button type="button" class="fmt-btn" data-fmt="italic" title="Курсив (Ctrl+I)"><i>I</i></button>
           <button type="button" class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
-          <button type="button" class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
-          <button type="button" class="fmt-btn" data-fmt="list" title="Список">• Список</button>
+          <button type="button" class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️<span class="fmt-label"> Задача</span></button>
+          <button type="button" class="fmt-btn" data-fmt="list" title="Список"><span class="fmt-short">•≡</span><span class="fmt-full">• Список</span></button>
           <button type="button" class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt;</button>
-          <button type="button" class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[Ссылка]]</button>
+          <button type="button" class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[<span class="fmt-label">Ссылка</span>]]</button>
 
           <span class="fmt-sep"></span>
 
           <button type="button" class="fmt-btn fmt-accent" id="addTextBlockBtn" title="Добавить перемещаемый текстовый блок">+ Блок</button>
-          <button type="button" class="fmt-btn fmt-accent" id="arrowModeBtn" title="Соединить объекты стрелкой (тап по двум точкам)">↗ Стрелка</button>
+          <button type="button" class="fmt-btn fmt-accent" id="arrowModeBtn" title="Соединить объекты стрелкой (тап по двум точкам)">↗<span class="fmt-label"> Стрелка</span></button>
 
-          <!-- Выпадающий список прикреплённых файлов -->
-          <div class="att-dropdown" id="attDropdown">
+          <div class="att-dropdown desktop-only" id="attDropdown">
             <button type="button" class="fmt-btn fmt-att-btn" id="attDropdownBtn" title="Прикреплённые файлы">
               📎 Файлы <span class="att-count" id="attDropdownCount">0</span> ▾
             </button>
-            <div class="att-dropdown-menu" id="attDropdownMenu"></div>
           </div>
         </div>
 
@@ -207,22 +190,65 @@
           </div>
         </div>
 
-        <!-- Панель связей и зависимостей -->
-        <div class="links-panel" id="linksPanel">
-          <div class="links-panel-header">
-            <span>Связи и зависимости</span>
-            <div class="add-link-form">
-              <select id="linkTypeSelect">
-                <option value="depends_on">Зависит от</option>
-                <option value="blocks">Блокирует</option>
-                <option value="related">Связано с</option>
-              </select>
-              <select id="linkTargetSelect"></select>
-              <button class="btn btn-secondary btn-sm" id="addLinkBtn">+ Связать</button>
+        <!-- На ПК прозрачный контейнер (display: contents), на телефоне — шторка «⚙ Свойства» -->
+        <div class="mobile-settings-drawer" id="mobileSettingsDrawer">
+          <div class="mobile-settings-panel" id="mobileSettingsPanel">
+            <div class="mobile-settings-header">
+              <span>Свойства заметки</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="mobileSettingsCloseBtn">✕</button>
+            </div>
+
+            <div class="mobile-settings-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="mobileAddChildBtn">+ Подзаметка</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="mobilePinBtn">📌 Закрепить</button>
+              <button type="button" class="btn btn-danger btn-sm" id="mobileDeleteBtn">🗑 Удалить</button>
+            </div>
+
+            <div class="meta-bar">
+              <div class="breadcrumbs" id="breadcrumbs"></div>
+              <div class="meta-controls">
+                <label class="width-picker" title="Ширина листа этой заметки">
+                  <span>Лист:</span>
+                  <select id="pageWidthPreset">
+                    <option value="420">Узкий — телефон (420)</option>
+                    <option value="1800">Широкий — ПК (1800)</option>
+                    <option value="3600">Максимум (3600)</option>
+                    <option value="custom">Свой</option>
+                  </select>
+                  <input type="number" id="pageWidthInput" min="320" max="3600" step="10" value="1800" />
+                  <span class="width-unit">px</span>
+                </label>
+                <label class="parent-picker">
+                  <span>Ветка:</span>
+                  <select id="parentSelect"></select>
+                </label>
+              </div>
+            </div>
+
+            <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
+            <div class="note-graphs-bar" id="noteGraphsBar"></div>
+
+            <!-- Панель связей и зависимостей -->
+            <div class="links-panel" id="linksPanel">
+              <div class="links-panel-header">
+                <span>Связи и зависимости</span>
+                <div class="add-link-form">
+                  <select id="linkTypeSelect">
+                    <option value="depends_on">Зависит от</option>
+                    <option value="blocks">Блокирует</option>
+                    <option value="related">Связано с</option>
+                  </select>
+                  <select id="linkTargetSelect"></select>
+                  <button class="btn btn-secondary btn-sm" id="addLinkBtn">+ Связать</button>
+                </div>
+              </div>
+              <div class="links-list" id="linksList"></div>
             </div>
           </div>
-          <div class="links-list" id="linksList"></div>
         </div>
+
+        <!-- Выпадающее меню файлов поверх всех слоёв (не обрезается скроллом панели) -->
+        <div class="att-dropdown-menu" id="attDropdownMenu"></div>
       </div>
     </main>
   </div>
