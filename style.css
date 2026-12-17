@@ -177,6 +177,9 @@ body {
 .btn-danger:hover { background: rgba(239, 68, 68, 0.15); }
 .btn-back { display: none; background: #2e2e2e; color: #e4e4e4; }
 
+.mobile-only { display: none; }
+.fmt-short { display: none; }
+
 /* Дерево заметок */
 .notes-list { flex: 1; overflow-y: auto; padding: 6px 0; }
 .note-row {
@@ -230,6 +233,22 @@ body {
 /* Правая панель */
 .editor { flex: 1; display: flex; flex-direction: column; background: #181818; min-width: 0; position: relative; }
 .editor-fields { flex-direction: column; height: 100%; position: relative; }
+
+/* Порядок блоков на ПК (позволяет шторке быть прозрачной через display: contents) */
+.note-main-toolbar { order: 1; }
+.mobile-settings-drawer,
+.mobile-settings-panel { display: contents; }
+.mobile-settings-header,
+.mobile-settings-actions { display: none; }
+.meta-bar { order: 2; }
+.title-input { order: 3; }
+.tags-input { order: 4; }
+.note-graphs-bar { order: 5; }
+.upload-progress { order: 6; }
+.format-bar { order: 7; }
+.sheet-container { order: 8; }
+.links-panel { order: 9; }
+
 .editor-toolbar {
   padding: 8px 14px;
   border-bottom: 1px solid #2e2e2e;
@@ -284,7 +303,7 @@ body {
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 12px;
-  max-width: 185px;
+  max-width: 195px;
 }
 .width-picker input[type="number"] {
   width: 66px;
@@ -364,7 +383,7 @@ body {
 .fmt-btn:hover { background: #2a2a2a; color: #fff; border-color: #383838; }
 .fmt-btn.active { background: #3b82f6; color: #fff; border-color: #3b82f6; }
 .fmt-accent { color: #93c5fd; }
-.fmt-sep { width: 1px; height: 18px; background: #333; margin: 0 3px; }
+.fmt-sep { width: 1px; height: 18px; background: #333; margin: 0 3px; flex-shrink: 0; }
 
 /* Выпадающий список прикреплённых файлов */
 .att-dropdown { position: relative; margin-left: auto; }
@@ -372,23 +391,23 @@ body {
 .att-count { background: #3b82f6; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 600; }
 .att-dropdown-menu {
   display: none;
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
+  position: fixed;
+  top: 90px;
+  right: 14px;
   width: 310px;
-  max-width: 90vw;
-  max-height: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: 60vh;
   overflow-y: auto;
   background: #222;
   border: 1px solid #3a3a3a;
   border-radius: 8px;
   padding: 8px;
   z-index: 80;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
   flex-direction: column;
   gap: 6px;
 }
-.att-dropdown.open .att-dropdown-menu { display: flex; }
+.att-dropdown-menu.open { display: flex; }
 .att-upload-btn {
   width: 100%;
   background: #3b82f6;
@@ -976,13 +995,194 @@ body {
   text-align: center;
 }
 
+/* ================= МОБИЛЬНАЯ ОПТИМИЗАЦИЯ (≤ 760px) ================= */
 @media (max-width: 760px) {
   .sidebar { width: 100%; }
   .editor { display: none; width: 100%; }
   .app.mobile-edit .sidebar { display: none; }
   .app.mobile-edit .editor { display: flex; }
-  .btn-back { display: inline-block; }
+  .btn-back { display: inline-flex; align-items: center; justify-content: center; }
   .tree-add-btn { opacity: 1; }
+
+  .desktop-only,
+  .desktop-only-text,
+  .fmt-label,
+  .fmt-full { display: none !important; }
+  .mobile-only { display: inline-flex; align-items: center; gap: 4px; }
+  .fmt-short { display: inline; }
+
+  /* Компактная верхняя шапка в 1 строку */
+  .note-main-toolbar {
+    flex-wrap: nowrap;
+    padding: 6px 10px;
+    gap: 8px;
+  }
+  .note-main-toolbar .btn-back {
+    padding: 5px 10px;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+  .note-main-toolbar .status {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+  .note-main-toolbar .toolbar-actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .mobile-att-btn {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  #mobileSettingsBtn {
+    padding: 5px 10px;
+    font-size: 14px;
+  }
+
+  /* Компактный заголовок */
+  .title-input {
+    font-size: 17px;
+    padding: 7px 12px;
+    border-bottom: 1px solid #242424;
+  }
+
+  /* Панель форматирования: Вариант А — одна горизонтально скроллящаяся строка */
+  .format-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 5px 8px;
+    gap: 3px;
+    border-top: none;
+  }
+  .format-bar::-webkit-scrollbar { display: none; }
+  .fmt-btn {
+    flex-shrink: 0;
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+
+  .note-editor {
+    padding: 12px 14px 120px;
+  }
+
+  /* Шторка «⚙ Свойства заметки» поверх листа */
+  .mobile-settings-drawer {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 75;
+    background: rgba(0, 0, 0, 0.65);
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .mobile-settings-drawer.open { display: flex; }
+
+  .mobile-settings-panel {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 85dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    background: #1b1b1b;
+    border-top: 1px solid #333;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: 18px;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.6);
+  }
+  .mobile-settings-panel > * { order: initial; }
+
+  .mobile-settings-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 14px;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    position: sticky;
+    top: 0;
+    background: #1b1b1b;
+    z-index: 2;
+  }
+
+  .mobile-settings-actions {
+    display: flex;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid #262626;
+    flex-wrap: wrap;
+  }
+  .mobile-settings-actions .btn { flex: 1; text-align: center; padding: 7px 8px; }
+
+  .mobile-settings-panel .meta-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 14px;
+    gap: 10px;
+    background: transparent;
+  }
+  .mobile-settings-panel .meta-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .mobile-settings-panel .width-picker,
+  .mobile-settings-panel .parent-picker {
+    justify-content: space-between;
+    width: 100%;
+  }
+  .mobile-settings-panel .width-picker select,
+  .mobile-settings-panel .parent-picker select {
+    flex: 1;
+    max-width: none;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .mobile-settings-panel .width-picker input[type="number"] {
+    width: 74px;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+
+  .mobile-settings-panel .tags-input {
+    margin: 10px 14px 6px;
+    padding: 8px 10px;
+    background: #141414;
+    border: 1px solid #303030;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+
+  .mobile-settings-panel .note-graphs-bar {
+    padding: 6px 14px 10px;
+  }
+
+  .mobile-settings-panel .links-panel {
+    max-height: none;
+    overflow-y: visible;
+    padding: 10px 14px;
+    background: transparent;
+  }
+  .mobile-settings-panel .add-link-form {
+    width: 100%;
+  }
+  .mobile-settings-panel .add-link-form select {
+    flex: 1;
+    max-width: none;
+    min-width: 110px;
+    padding: 6px 8px;
+  }
+
   .resize-handle { width: 18px; height: 18px; }
   .resize-handle.rh-nw { top: -9px; left: -9px; }
   .resize-handle.rh-ne { top: -9px; right: -9px; }
