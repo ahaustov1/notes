@@ -22,6 +22,8 @@ let realtimeChannel = null;
 let networkInstance = null;
 
 // Состояние единого редактора и холста
+const STANDARD_WIDTHS = [680, 850, 1100, 1400];
+let currentPageWidth = 850;
 let canvasObjects = [];
 let canvasArrows = [];
 let selectedObjId = null;
@@ -29,6 +31,7 @@ let selectedArrowId = null;
 let isArrowConnectMode = false;
 let arrowConnectStart = null; // { objId, anchor }
 let isInteracting = false;
+let lastSyncedContent = null;
 let savedRange = null;
 let lastEditableEl = null;
 let wikiReplaceBrackets = false;
@@ -70,6 +73,8 @@ const graphFilterValue = document.getElementById('graphFilterValue');
 const graphCustomNotesEl = document.getElementById('graphCustomNotes');
 
 const breadcrumbsEl = document.getElementById('breadcrumbs');
+const pageWidthPresetEl = document.getElementById('pageWidthPreset');
+const pageWidthInputEl = document.getElementById('pageWidthInput');
 const parentSelect = document.getElementById('parentSelect');
 const titleInput = document.getElementById('noteTitle');
 const tagsInput = document.getElementById('noteTags');
@@ -120,6 +125,11 @@ const wikiPickerList = document.getElementById('wikiPickerList');
 // --- Утилиты ---
 function uid(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function clampPageWidth(val) {
+  const num = Math.round(Number(val) || 850);
+  return Math.max(360, Math.min(2400, num));
 }
 
 function isImageFile(name) {
@@ -182,21 +192,21 @@ function navigateToNote(targetId) {
   selectNote(targetId);
 }
 
-// --- Формат хранения заметки v2 (WYSIWYG HTML + объекты + стрелки) + совместимость со старым Markdown ---
+// --- Формат хранения заметки v2 (WYSIWYG HTML + pageWidth + объекты + стрелки) ---
 function parseNoteContent(raw) {
-  if (!raw) return { html: '', objects: [], arrows: [] };
+  if (!raw) return { html: '', pageWidth: 850, objects: [], arrows: [] };
   if (typeof raw === 'string' && raw.startsWith('{"__kb_v":2')) {
     try {
       const parsed = JSON.parse(raw);
       return {
         html: parsed.html || '',
+        pageWidth: clampPageWidth(parsed.pageWidth || 850),
         objects: Array.isArray(parsed.objects) ? parsed.objects : [],
         arrows: Array.isArray(parsed.arrows) ? parsed.arrows : []
       };
     } catch {}
   }
 
-  // Конвертация старого Markdown в WYSIWYG HTML (+ извлечение встроенных attachment: картинок в объекты)
   const legacyObjects = [];
   let imgY = 40;
   let md = String(raw).replace(/!\[([^\]]*)\]\(attachment:([^)]+)\)/g, (_, alt, path) => {
@@ -224,7 +234,6 @@ function parseNoteContent(raw) {
   });
 
   let html = marked.parse(md);
-  // Превращаем Markdown-чекбоксы в редактируемые строки .kb-check-row
   const tmp = document.createElement('div');
   tmp.innerHTML = sanitizeRichHtml(html);
   tmp.querySelectorAll('li').forEach(li => {
@@ -244,7 +253,7 @@ function parseNoteContent(raw) {
       li.replaceWith(row);
     }
   });
-  return { html: tmp.innerHTML, objects: legacyObjects, arrows: [] };
+  return { html: tmp.innerHTML, pageWidth: 850, objects: legacyObjects, arrows: [] };
 }
 
 function sanitizeRichHtml(html) {
@@ -264,6 +273,7 @@ function getSerializedEditorHtml(el) {
 function serializeCurrentNoteContent() {
   return JSON.stringify({
     __kb_v: 2,
+    pageWidth: currentPageWidth,
     html: getSerializedEditorHtml(noteEditorEl),
     objects: canvasObjects,
     arrows: canvasArrows
@@ -319,6 +329,46 @@ function extractWikiTargetsFromNote(note) {
   } catch {}
   return [...targets.values()];
 }
+
+// --- Ширина листа для текущей заметки ---
+function applyPageWidth(width, shouldClampObjects = false) {
+  currentPageWidth = clampPageWidth(width);
+  noteSheetEl.style.width = `${currentPageWidth}px`;
+  pageWidthInputEl.value = currentPageWidth;
+  pageWidthPresetEl.value = STANDARD_WIDTHS.includes(currentPageWidth) ? String(currentPageWidth) : 'custom';
+
+  if (shouldClampObjects) {
+    let changed = false;
+    canvasObjects.forEach(o => {
+      const maxW = Math.max(80, currentPageWidth - 16);
+      if (o.w > maxW) { o.w = maxW; changed = true; }
+      if (o.x + o.w > currentPageWidth - 4) {
+        o.x = Math.max(4, currentPageWidth - o.w - 4);
+        changed = true;
+      }
+    });
+    if (changed) {
+      renderCanvasObjects();
+      renderCanvasArrows();
+    }
+  }
+  updateSheetBounds();
+}
+
+pageWidthPresetEl.addEventListener('change', () => {
+  if (pageWidthPresetEl.value === 'custom') {
+    pageWidthInputEl.focus();
+    pageWidthInputEl.select();
+    return;
+  }
+  applyPageWidth(Number(pageWidthPresetEl.value), true);
+  scheduleSave();
+});
+
+pageWidthInputEl.addEventListener('change', () => {
+  applyPageWidth(pageWidthInputEl.value, true);
+  scheduleSave();
+});
 
 // --- Авторизация ---
 loginForm.addEventListener('submit', async (e) => {
@@ -410,12 +460,17 @@ async function loadAllData() {
       renderNoteGraphsBar(current);
 
       const activeEl = document.activeElement;
-      const isEditingNow = isInteracting ||
-        [titleInput, tagsInput, arrowLabelInput].includes(activeEl) ||
+      const isUserBusy = isInteracting ||
+        Boolean(saveTimer) ||
+        Boolean(selectedObjId) ||
+        Boolean(selectedArrowId) ||
+        isArrowConnectMode ||
+        [titleInput, tagsInput, arrowLabelInput, pageWidthInputEl].includes(activeEl) ||
         noteEditorEl.contains(activeEl) ||
         objectsLayerEl.contains(activeEl);
 
-      if (!isEditingNow) {
+      // Не перерисовываем лист, если это наш же сохранённый контент или пользователь работает с листом
+      if (!isUserBusy && current.content !== lastSyncedContent) {
         titleInput.value = current.title || '';
         tagsInput.value = (current.tags || []).join(', ');
         loadNoteIntoSheet(current);
@@ -659,7 +714,7 @@ parentSelect.addEventListener('change', async () => {
 // --- Создание, выбор и удаление заметок ---
 async function createNote(parentId = null, initialTitle = '') {
   const initialTags = selectedTags.size > 0 ? [...selectedTags] : [];
-  const emptyV2 = JSON.stringify({ __kb_v: 2, html: '', objects: [], arrows: [] });
+  const emptyV2 = JSON.stringify({ __kb_v: 2, pageWidth: 850, html: '', objects: [], arrows: [] });
   const { data, error } = await db
     .from('notes')
     .insert([{ title: initialTitle, content: emptyV2, attachments: [], is_pinned: false, tags: initialTags, parent_id: parentId }])
@@ -686,6 +741,7 @@ document.getElementById('addChildBtn').onclick = () => {
 
 function loadNoteIntoSheet(note) {
   const data = parseNoteContent(note.content);
+  lastSyncedContent = note.content || '';
   noteEditorEl.innerHTML = sanitizeRichHtml(data.html);
   canvasObjects = data.objects;
   canvasArrows = data.arrows;
@@ -693,6 +749,7 @@ function loadNoteIntoSheet(note) {
   selectedArrowId = null;
   setArrowConnectMode(false);
   updateArrowToolbar();
+  applyPageWidth(data.pageWidth, false);
   renderCanvasObjects();
   renderCanvasArrows();
   updateSheetBounds();
@@ -722,6 +779,7 @@ function selectNote(id) {
 
 function closeEditor() {
   activeNoteId = null;
+  lastSyncedContent = null;
   emptyStateEl.style.display = isGraphMode ? 'none' : 'flex';
   editorFieldsEl.style.display = 'none';
   appEl.classList.remove('mobile-edit');
@@ -753,8 +811,10 @@ function scheduleSave() {
   statusEl.textContent = 'Сохранение...';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = null;
     const parsedTags = parseTags(tagsInput.value);
     const serialized = serializeCurrentNoteContent();
+    lastSyncedContent = serialized;
     const { error } = await db
       .from('notes')
       .update({
@@ -825,7 +885,7 @@ noteEditorEl.addEventListener('input', () => {
   checkWikiTriggerInEditable(noteEditorEl);
 });
 
-// Чекбоксы и Wiki-ссылки по клику внутри редактора и текстовых блоков
+// Чекбоксы, Wiki-ссылки и снятие выделения по клику
 noteSheetEl.addEventListener('click', (e) => {
   const cb = e.target.closest('input[type="checkbox"]');
   if (cb) {
@@ -856,7 +916,6 @@ noteSheetEl.addEventListener('click', (e) => {
     return;
   }
 
-  // Снятие выделения с объекта/стрелки при клике на пустое поле текста
   if (!e.target.closest('.canvas-obj') && !e.target.closest('.arrow-label-chip') && !e.target.closest('.arrow-bend-handle') && !e.target.closest('.arrow-hit')) {
     if (selectedObjId || selectedArrowId) {
       selectedObjId = null;
@@ -868,7 +927,6 @@ noteSheetEl.addEventListener('click', (e) => {
   }
 });
 
-// Автопродолжение чеклиста и корректный Enter
 noteEditorEl.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); applyFormat('bold'); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') { e.preventDefault(); applyFormat('italic'); return; }
@@ -882,7 +940,6 @@ noteEditorEl.addEventListener('keydown', (e) => {
       e.preventDefault();
       const textSpan = checkRow.querySelector('.kb-check-text');
       if (!textSpan || textSpan.textContent.trim() === '') {
-        // Пустая задача → выходим из чеклиста в обычную строку
         const div = document.createElement('div');
         div.innerHTML = '<br>';
         checkRow.replaceWith(div);
@@ -929,9 +986,7 @@ function insertHtmlAtCaret(html) {
   tmp.innerHTML = html;
   const frag = document.createDocumentFragment();
   let lastNode = null;
-  while (tmp.firstChild) {
-    lastNode = frag.appendChild(tmp.firstChild);
-  }
+  while (tmp.firstChild) lastNode = frag.appendChild(tmp.firstChild);
   range.insertNode(frag);
   if (lastNode) {
     const newRange = document.createRange();
@@ -974,7 +1029,6 @@ function applyFormat(type) {
   scheduleSave();
 }
 
-// Сохраняем выделение при нажатии кнопок панели форматирования
 formatBarEl.addEventListener('mousedown', (e) => {
   if (e.target.closest('.fmt-btn[data-fmt]')) e.preventDefault();
 });
@@ -1059,7 +1113,6 @@ function renderWikiPickerList() {
       const chipHtml = `<span class="wiki-link" contenteditable="false" data-wiki-id="${n.id}" data-wiki="${escapeHtml(title)}">${escapeHtml(title)}</span>&nbsp;`;
       insertHtmlAtCaret(chipHtml);
       wikiPickerModal.style.display = 'none';
-      // Если вставляли в плавающий текстовый блок — синхронизируем его html
       if (lastEditableEl && lastEditableEl.classList.contains('obj-text-body')) {
         const objId = lastEditableEl.dataset.objId;
         const obj = canvasObjects.find(o => o.id === objId);
@@ -1080,17 +1133,12 @@ wikiPickerModal.addEventListener('click', (e) => { if (e.target === wikiPickerMo
 // =========================================================================
 
 function updateSheetBounds() {
-  let maxX = noteSheetScrollEl.clientWidth;
   let maxY = Math.max(noteSheetScrollEl.clientHeight, noteEditorEl.scrollHeight);
+  canvasObjects.forEach(o => { maxY = Math.max(maxY, o.y + o.h + 120); });
 
-  canvasObjects.forEach(o => {
-    maxX = Math.max(maxX, o.x + o.w + 60);
-    maxY = Math.max(maxY, o.y + o.h + 100);
-  });
-
-  noteSheetEl.style.minWidth = `${Math.ceil(maxX)}px`;
+  noteSheetEl.style.width = `${currentPageWidth}px`;
   noteSheetEl.style.minHeight = `${Math.ceil(maxY)}px`;
-  arrowsLayerEl.setAttribute('width', Math.ceil(maxX));
+  arrowsLayerEl.setAttribute('width', currentPageWidth);
   arrowsLayerEl.setAttribute('height', Math.ceil(maxY));
 }
 
@@ -1126,6 +1174,9 @@ function getSheetCoords(clientX, clientY) {
 }
 
 function addCanvasObject(obj) {
+  // Гарантируем, что объект помещается в текущую ширину листа
+  obj.w = Math.min(obj.w, Math.max(80, currentPageWidth - 16));
+  obj.x = Math.max(4, Math.min(obj.x, currentPageWidth - obj.w - 4));
   canvasObjects.push(obj);
   selectedObjId = obj.id;
   selectedArrowId = null;
@@ -1138,13 +1189,12 @@ function addCanvasObject(obj) {
 
 addTextBlockBtn.onclick = () => {
   if (!activeNoteId) return;
-  const scrollX = noteSheetScrollEl.scrollLeft;
   const scrollY = noteSheetScrollEl.scrollTop;
   const offset = (canvasObjects.length % 5) * 24;
   addCanvasObject({
     id: uid('obj'),
     type: 'text',
-    x: Math.round(scrollX + 36 + offset),
+    x: 28 + offset,
     y: Math.round(scrollY + 48 + offset),
     w: 220,
     h: 110,
@@ -1154,14 +1204,13 @@ addTextBlockBtn.onclick = () => {
 
 function placeAttachmentOnSheet(att) {
   if (!activeNoteId) return;
-  const scrollX = noteSheetScrollEl.scrollLeft;
   const scrollY = noteSheetScrollEl.scrollTop;
   const offset = (canvasObjects.length % 5) * 26;
   const isImg = isImageFile(att.name);
   addCanvasObject({
     id: uid('obj'),
     type: isImg ? 'image' : 'file',
-    x: Math.round(scrollX + 36 + offset),
+    x: 28 + offset,
     y: Math.round(scrollY + 48 + offset),
     w: isImg ? 240 : 110,
     h: isImg ? 170 : 110,
@@ -1195,8 +1244,8 @@ function setArrowConnectMode(enabled, startInfo = null) {
   } else {
     canvasHintEl.style.display = 'block';
     canvasHintEl.textContent = startInfo
-      ? 'Теперь коснись/кликни по точке привязки на ВТОРОМ объекте (или нажми ↗ Стрелка для отмены).'
-      : 'Режим стрелки: нажми на синюю точку ПЕРВОГО объекта, затем на точку ВТОРОГО (или просто потяни из точки к объекту).';
+      ? 'Теперь выбери синюю точку на ВТОРОМ объекте (или нажми ↗ Стрелка для отмены).'
+      : 'Режим стрелки: нажми на синюю точку ПЕРВОГО объекта, затем на точку ВТОРОГО (или потяни из точки).';
   }
   renderCanvasObjects();
 }
@@ -1218,7 +1267,7 @@ function createCanvasArrow(fromId, fromAnchor, toId, toAnchor) {
     toId,
     toAnchor,
     cx: 0,
-    cy: -24, // Лёгкий плавный изгиб по умолчанию
+    cy: -24,
     label: '',
     color: '#3b82f6'
   };
@@ -1337,6 +1386,7 @@ function renderCanvasObjects() {
           selectedArrowId = null;
           updateArrowToolbar();
           document.querySelectorAll('.canvas-obj').forEach(n => n.classList.toggle('selected', n.dataset.objId === obj.id));
+          renderCanvasArrows();
         }
       });
       body.addEventListener('input', () => {
@@ -1390,15 +1440,21 @@ function attachMoveHandler(handleEl, objEl, obj) {
     }
 
     isInteracting = true;
+    let moved = false;
     const startX = e.clientX;
     const startY = e.clientY;
     const origX = obj.x;
     const origY = obj.y;
+    const maxX = Math.max(4, currentPageWidth - obj.w - 4);
     handleEl.setPointerCapture(e.pointerId);
 
     const onMove = (ev) => {
-      obj.x = Math.max(4, Math.round(origX + (ev.clientX - startX)));
-      obj.y = Math.max(4, Math.round(origY + (ev.clientY - startY)));
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      moved = true;
+      obj.x = Math.max(4, Math.min(maxX, Math.round(origX + dx)));
+      obj.y = Math.max(4, Math.round(origY + dy));
       objEl.style.left = `${obj.x}px`;
       objEl.style.top = `${obj.y}px`;
       renderCanvasArrows();
@@ -1409,8 +1465,10 @@ function attachMoveHandler(handleEl, objEl, obj) {
       handleEl.removeEventListener('pointermove', onMove);
       handleEl.removeEventListener('pointerup', onUp);
       handleEl.removeEventListener('pointercancel', onUp);
-      updateSheetBounds();
-      scheduleSave();
+      if (moved) {
+        updateSheetBounds();
+        scheduleSave();
+      }
     };
 
     handleEl.addEventListener('pointermove', onMove);
@@ -1424,6 +1482,7 @@ function attachResizeHandler(handleEl, objEl, obj, corner) {
     e.stopPropagation();
     e.preventDefault();
     isInteracting = true;
+    let resized = false;
     const startX = e.clientX;
     const startY = e.clientY;
     const { x: origX, y: origY, w: origW, h: origH } = obj;
@@ -1433,21 +1492,29 @@ function attachResizeHandler(handleEl, objEl, obj, corner) {
     const onMove = (ev) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
+      if (!resized && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+      resized = true;
       let nx = origX, ny = origY, nw = origW, nh = origH;
 
-      if (corner.includes('e')) nw = Math.max(minSize, origW + dx);
-      if (corner.includes('s')) nh = Math.max(minSize, origH + dy);
+      if (corner.includes('e')) {
+        nw = Math.max(minSize, Math.min(currentPageWidth - origX - 4, origW + dx));
+      }
+      if (corner.includes('s')) {
+        nh = Math.max(minSize, origH + dy);
+      }
       if (corner.includes('w')) {
-        nw = Math.max(minSize, origW - dx);
-        nx = origX + (origW - nw);
+        const rightEdge = origX + origW;
+        nx = Math.max(4, Math.min(rightEdge - minSize, origX + dx));
+        nw = rightEdge - nx;
       }
       if (corner.includes('n')) {
-        nh = Math.max(minSize, origH - dy);
-        ny = origY + (origH - nh);
+        const bottomEdge = origY + origH;
+        ny = Math.max(4, Math.min(bottomEdge - minSize, origY + dy));
+        nh = bottomEdge - ny;
       }
 
-      obj.x = Math.max(4, Math.round(nx));
-      obj.y = Math.max(4, Math.round(ny));
+      obj.x = Math.round(nx);
+      obj.y = Math.round(ny);
       obj.w = Math.round(nw);
       obj.h = Math.round(nh);
 
@@ -1463,8 +1530,10 @@ function attachResizeHandler(handleEl, objEl, obj, corner) {
       handleEl.removeEventListener('pointermove', onMove);
       handleEl.removeEventListener('pointerup', onUp);
       handleEl.removeEventListener('pointercancel', onUp);
-      updateSheetBounds();
-      scheduleSave();
+      if (resized) {
+        updateSheetBounds();
+        scheduleSave();
+      }
     };
 
     handleEl.addEventListener('pointermove', onMove);
@@ -1478,7 +1547,6 @@ function attachAnchorHandler(dotEl, obj, anchor) {
     e.stopPropagation();
     e.preventDefault();
 
-    // Если уже выбран старт в режиме тап-стрелки — завершаем стрелку вторым касанием
     if (isArrowConnectMode && arrowConnectStart && arrowConnectStart.objId !== obj.id) {
       createCanvasArrow(arrowConnectStart.objId, arrowConnectStart.anchor, obj.id, anchor);
       return;
@@ -1503,14 +1571,12 @@ function attachAnchorHandler(dotEl, obj, anchor) {
       dotEl.removeEventListener('pointercancel', onUp);
 
       if (!moved) {
-        // Короткий клик/тап по точке — включаем режим второго касания (идеально для телефона)
         setArrowConnectMode(true, { objId: obj.id, anchor });
         renderCanvasArrows();
         return;
       }
 
       const endPt = getSheetCoords(ev.clientX, ev.clientY);
-      // Ищем ближайший другой объект под курсором/пальцем (с запасом 24px)
       let targetObj = null;
       for (const cand of canvasObjects) {
         if (cand.id === obj.id) continue;
@@ -1536,7 +1602,7 @@ function attachAnchorHandler(dotEl, obj, anchor) {
   });
 }
 
-// --- Отрисовка изогнутых SVG-стрелок, подписей и ручки изгиба ---
+// --- Отрисовка изогнутых SVG-стрелок, подписей и плавной ручки изгиба ---
 function renderCanvasArrows(tempLine = null) {
   const objMap = new Map(canvasObjects.map(o => [o.id, o]));
   const ns = 'http://www.w3.org/2000/svg';
@@ -1576,7 +1642,6 @@ function renderCanvasArrows(tempLine = null) {
     const col = arr.color || '#3b82f6';
     const isSel = arr.id === selectedArrowId;
 
-    // Широкая невидимая область клика/тапа
     const hit = document.createElementNS(ns, 'path');
     hit.setAttribute('d', d);
     hit.setAttribute('class', 'arrow-hit');
@@ -1586,7 +1651,6 @@ function renderCanvasArrows(tempLine = null) {
     });
     arrowsLayerEl.appendChild(hit);
 
-    // Видимая кривая со стрелкой
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('d', d);
     path.setAttribute('class', 'arrow-path');
@@ -1595,25 +1659,24 @@ function renderCanvasArrows(tempLine = null) {
     path.setAttribute('marker-end', `url(#ah_${col.slice(1)})`);
     arrowsLayerEl.appendChild(path);
 
-    // Точка на самой кривой при t = 0.5
     const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
     const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
 
-    // Текстовая подпись над стрелкой
+    let labelChip = null;
     if (arr.label && arr.label.trim()) {
-      const chip = document.createElement('div');
-      chip.className = 'arrow-label-chip' + (isSel ? ' selected' : '');
-      chip.textContent = arr.label;
-      chip.style.left = `${midX}px`;
-      chip.style.top = `${midY - 12}px`;
-      chip.addEventListener('pointerdown', (e) => {
+      labelChip = document.createElement('div');
+      labelChip.className = 'arrow-label-chip' + (isSel ? ' selected' : '');
+      labelChip.textContent = arr.label;
+      labelChip.style.left = `${midX}px`;
+      labelChip.style.top = `${midY - 12}px`;
+      labelChip.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         selectArrow(arr.id);
       });
-      arrowLabelsLayerEl.appendChild(chip);
+      arrowLabelsLayerEl.appendChild(labelChip);
     }
 
-    // Ручка изгиба для выбранной стрелки
+    // Ручка изгиба для выбранной стрелки — обновляет кривую на месте без перерисовки DOM
     if (isSel) {
       const bend = document.createElement('div');
       bend.className = 'arrow-bend-handle';
@@ -1624,13 +1687,31 @@ function renderCanvasArrows(tempLine = null) {
         e.stopPropagation();
         e.preventDefault();
         isInteracting = true;
+        let bent = false;
         bend.setPointerCapture(e.pointerId);
 
         const onMove = (ev) => {
+          bent = true;
           const pt = getSheetCoords(ev.clientX, ev.clientY);
-          arr.cx = Math.round(2 * (pt.x - mx));
-          arr.cy = Math.round(2 * (pt.y - my));
-          renderCanvasArrows();
+          const clampedX = Math.max(4, Math.min(currentPageWidth - 4, pt.x));
+          const clampedY = Math.max(4, pt.y);
+          arr.cx = Math.round(2 * (clampedX - mx));
+          arr.cy = Math.round(2 * (clampedY - my));
+
+          const newCx = mx + arr.cx;
+          const newCy = my + arr.cy;
+          const newD = `M ${p1.x} ${p1.y} Q ${newCx} ${newCy} ${p2.x} ${p2.y}`;
+          path.setAttribute('d', newD);
+          hit.setAttribute('d', newD);
+
+          const newMidX = 0.25 * p1.x + 0.5 * newCx + 0.25 * p2.x;
+          const newMidY = 0.25 * p1.y + 0.5 * newCy + 0.25 * p2.y;
+          bend.style.left = `${newMidX}px`;
+          bend.style.top = `${newMidY}px`;
+          if (labelChip) {
+            labelChip.style.left = `${newMidX}px`;
+            labelChip.style.top = `${newMidY - 12}px`;
+          }
         };
 
         const onUp = () => {
@@ -1638,7 +1719,7 @@ function renderCanvasArrows(tempLine = null) {
           bend.removeEventListener('pointermove', onMove);
           bend.removeEventListener('pointerup', onUp);
           bend.removeEventListener('pointercancel', onUp);
-          scheduleSave();
+          if (bent) scheduleSave();
         };
 
         bend.addEventListener('pointermove', onMove);
@@ -1649,7 +1730,6 @@ function renderCanvasArrows(tempLine = null) {
     }
   });
 
-  // Временная линия при перетягивании стрелки
   if (tempLine) {
     const line = document.createElementNS(ns, 'path');
     line.setAttribute('d', `M ${tempLine.x1} ${tempLine.y1} L ${tempLine.x2} ${tempLine.y2}`);
@@ -1832,7 +1912,6 @@ async function removeAttachment(att) {
   const current = notes.find(n => n.id === activeNoteId);
   const updated = (current?.attachments || []).filter(a => a.path !== att.path);
 
-  // Удаляем этот файл и с листа, если он там был размещён
   const removedObjIds = new Set(canvasObjects.filter(o => o.path === att.path).map(o => o.id));
   if (removedObjIds.size > 0) {
     canvasObjects = canvasObjects.filter(o => !removedObjIds.has(o.id));
@@ -1841,9 +1920,11 @@ async function removeAttachment(att) {
     renderCanvasArrows();
   }
 
+  const serialized = serializeCurrentNoteContent();
+  lastSyncedContent = serialized;
   await db.from('notes').update({
     attachments: updated,
-    content: serializeCurrentNoteContent(),
+    content: serialized,
     updated_at: new Date().toISOString()
   }).eq('id', activeNoteId);
   statusEl.textContent = 'Сохранено';
@@ -1910,9 +1991,11 @@ async function uploadFiles(fileList, autoPlaceOnSheet = false) {
     newlyUploaded.forEach(att => placeAttachmentOnSheet(att));
   }
 
+  const serialized = serializeCurrentNoteContent();
+  lastSyncedContent = serialized;
   await db.from('notes').update({
     attachments: updated,
-    content: serializeCurrentNoteContent(),
+    content: serialized,
     updated_at: new Date().toISOString()
   }).eq('id', activeNoteId);
   statusEl.textContent = 'Сохранено';
