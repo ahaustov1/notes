@@ -122,10 +122,24 @@
 
         <div class="meta-bar">
           <div class="breadcrumbs" id="breadcrumbs"></div>
-          <label class="parent-picker">
-            <span>Ветка:</span>
-            <select id="parentSelect"></select>
-          </label>
+          <div class="meta-controls">
+            <label class="width-picker" title="Ширина листа этой заметки">
+              <span>Лист:</span>
+              <select id="pageWidthPreset">
+                <option value="680">Узкий (680)</option>
+                <option value="850">Стандарт (850)</option>
+                <option value="1100">Широкий (1100)</option>
+                <option value="1400">Очень широкий (1400)</option>
+                <option value="custom">Свой</option>
+              </select>
+              <input type="number" id="pageWidthInput" min="360" max="2400" step="10" value="850" />
+              <span class="width-unit">px</span>
+            </label>
+            <label class="parent-picker">
+              <span>Ветка:</span>
+              <select id="parentSelect"></select>
+            </label>
+          </div>
         </div>
 
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
@@ -166,32 +180,35 @@
           </div>
         </div>
 
-        <!-- Подсказка режима рисования стрелки -->
-        <div class="canvas-hint" id="canvasHint" style="display: none;"></div>
+        <!-- Контейнер листа с плавающими оверлеями (не сдвигают текст) -->
+        <div class="sheet-container">
+          <!-- Плавающая подсказка режима рисования стрелки -->
+          <div class="canvas-hint" id="canvasHint" style="display: none;"></div>
 
-        <!-- Панель редактирования выбранной стрелки -->
-        <div class="arrow-toolbar" id="arrowToolbar" style="display: none;">
-          <span class="arrow-toolbar-title">Стрелка:</span>
-          <input type="text" id="arrowLabelInput" class="arrow-label-input" placeholder="Текст над стрелкой..." />
-          <div class="arrow-colors" id="arrowColors">
-            <button type="button" class="color-dot" data-color="#3b82f6" style="background:#3b82f6;" title="Синий"></button>
-            <button type="button" class="color-dot" data-color="#f59e0b" style="background:#f59e0b;" title="Оранжевый"></button>
-            <button type="button" class="color-dot" data-color="#10b981" style="background:#10b981;" title="Зелёный"></button>
-            <button type="button" class="color-dot" data-color="#ef4444" style="background:#ef4444;" title="Красный"></button>
-            <button type="button" class="color-dot" data-color="#9ca3af" style="background:#9ca3af;" title="Серый"></button>
+          <!-- Единый лист заметки: текст + плавающие объекты + SVG-стрелки -->
+          <div class="note-sheet-scroll" id="noteSheetScroll">
+            <div class="note-sheet" id="noteSheet">
+              <div class="note-editor" id="noteEditor" contenteditable="true" spellcheck="true" data-placeholder="Текст заметки... Введи [[ для ссылки на заметку, Ctrl+V — вставить скриншот."></div>
+              <svg class="arrows-layer" id="arrowsLayer"></svg>
+              <div class="arrow-labels-layer" id="arrowLabelsLayer"></div>
+              <div class="objects-layer" id="objectsLayer"></div>
+            </div>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="arrowStraightBtn" title="Сбросить изгиб">Выпрямить</button>
-          <button type="button" class="btn btn-danger btn-sm" id="arrowDeleteBtn">Удалить</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="arrowDoneBtn">✕</button>
-        </div>
 
-        <!-- Единый лист заметки: текст + плавающие объекты + SVG-стрелки -->
-        <div class="note-sheet-scroll" id="noteSheetScroll">
-          <div class="note-sheet" id="noteSheet">
-            <div class="note-editor" id="noteEditor" contenteditable="true" spellcheck="true" data-placeholder="Текст заметки... Введи [[ для ссылки на заметку, Ctrl+V — вставить скриншот."></div>
-            <svg class="arrows-layer" id="arrowsLayer"></svg>
-            <div class="arrow-labels-layer" id="arrowLabelsLayer"></div>
-            <div class="objects-layer" id="objectsLayer"></div>
+          <!-- Плавающая панель редактирования выбранной стрелки (поверх листа, без смещения) -->
+          <div class="arrow-toolbar" id="arrowToolbar" style="display: none;">
+            <span class="arrow-toolbar-title">Стрелка:</span>
+            <input type="text" id="arrowLabelInput" class="arrow-label-input" placeholder="Текст над стрелкой..." />
+            <div class="arrow-colors" id="arrowColors">
+              <button type="button" class="color-dot" data-color="#3b82f6" style="background:#3b82f6;" title="Синий"></button>
+              <button type="button" class="color-dot" data-color="#f59e0b" style="background:#f59e0b;" title="Оранжевый"></button>
+              <button type="button" class="color-dot" data-color="#10b981" style="background:#10b981;" title="Зелёный"></button>
+              <button type="button" class="color-dot" data-color="#ef4444" style="background:#ef4444;" title="Красный"></button>
+              <button type="button" class="color-dot" data-color="#9ca3af" style="background:#9ca3af;" title="Серый"></button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="arrowStraightBtn" title="Сбросить изгиб">Выпрямить</button>
+            <button type="button" class="btn btn-danger btn-sm" id="arrowDeleteBtn">Удалить</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="arrowDoneBtn">✕</button>
           </div>
         </div>
 
