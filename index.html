@@ -126,13 +126,11 @@
             <label class="width-picker" title="Ширина листа этой заметки">
               <span>Лист:</span>
               <select id="pageWidthPreset">
-                <option value="680">Узкий (680)</option>
-                <option value="850">Стандарт (850)</option>
-                <option value="1100">Широкий (1100)</option>
-                <option value="1400">Очень широкий (1400)</option>
+                <option value="420">Узкий — телефон (420)</option>
+                <option value="1800">Широкий — ПК (1800)</option>
                 <option value="custom">Свой</option>
               </select>
-              <input type="number" id="pageWidthInput" min="360" max="2400" step="10" value="850" />
+              <input type="number" id="pageWidthInput" min="320" max="2400" step="10" value="1800" />
               <span class="width-unit">px</span>
             </label>
             <label class="parent-picker">
@@ -180,12 +178,10 @@
           </div>
         </div>
 
-        <!-- Контейнер листа с плавающими оверлеями (не сдвигают текст) -->
+        <!-- Контейнер листа с плавающими оверлеями -->
         <div class="sheet-container">
-          <!-- Плавающая подсказка режима рисования стрелки -->
           <div class="canvas-hint" id="canvasHint" style="display: none;"></div>
 
-          <!-- Единый лист заметки: текст + плавающие объекты + SVG-стрелки -->
           <div class="note-sheet-scroll" id="noteSheetScroll">
             <div class="note-sheet" id="noteSheet">
               <div class="note-editor" id="noteEditor" contenteditable="true" spellcheck="true" data-placeholder="Текст заметки... Введи [[ для ссылки на заметку, Ctrl+V — вставить скриншот."></div>
@@ -195,7 +191,6 @@
             </div>
           </div>
 
-          <!-- Плавающая панель редактирования выбранной стрелки (поверх листа, без смещения) -->
           <div class="arrow-toolbar" id="arrowToolbar" style="display: none;">
             <span class="arrow-toolbar-title">Стрелка:</span>
             <input type="text" id="arrowLabelInput" class="arrow-label-input" placeholder="Текст над стрелкой..." />
