@@ -11,6 +11,7 @@
   <script src="vendor/vis-network.min.js"></script>
   <style>
     .lock-banner {
+      order: 1;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -21,6 +22,7 @@
       color: #fbbf24;
       font-size: 13px;
       flex-wrap: wrap;
+      flex-shrink: 0;
     }
     .lock-banner.freed {
       background: rgba(34, 197, 94, 0.14);
@@ -42,8 +44,29 @@
       opacity: 0.85;
       cursor: default;
     }
+    .editor-fields.read-only .format-bar .fmt-btn:not(.fmt-att-btn),
+    .editor-fields.read-only .format-bar .fmt-sep {
+      display: none !important;
+    }
+    .editor-fields.read-only .resize-handle,
+    .editor-fields.read-only .anchor-dot,
+    .editor-fields.read-only .arrow-bend-handle {
+      display: none !important;
+    }
+    .editor-fields.read-only .canvas-obj.selected,
+    .editor-fields.read-only .canvas-obj.selected:active,
+    .editor-fields.read-only .canvas-obj-text.selected .obj-drag-bar,
+    .editor-fields.read-only .arrow-hit,
+    .editor-fields.read-only .arrow-label-chip {
+      cursor: default !important;
+    }
+    .editor-fields.read-only .note-editor {
+      user-select: text;
+      cursor: text;
+    }
     button:disabled,
-    select:disabled {
+    select:disabled,
+    input:disabled {
       opacity: 0.45;
       cursor: not-allowed;
     }
@@ -52,6 +75,11 @@
       overflow: hidden;
       text-overflow: ellipsis;
       max-width: 175px;
+    }
+    @media (max-width: 760px) {
+      .editor-fields.read-only .format-bar {
+        display: none !important;
+      }
     }
   </style>
 </head>
@@ -133,39 +161,88 @@
       <!-- Пустое состояние -->
       <div class="empty-state" id="emptyState">Выбери заметку, создай новую или открой 🕸 Граф</div>
 
-      <!-- Редактор заметки -->
+      <!-- Единый редактор заметки -->
       <div id="editorFields" class="editor-fields" style="display: none;">
         <div class="drop-overlay" id="dropOverlay">Отпустите файлы для добавления в заметку</div>
 
-        <div class="editor-toolbar">
-          <button class="btn btn-back" id="backBtn">← Список</button>
+        <div class="editor-toolbar note-main-toolbar">
+          <button class="btn btn-back" id="backBtn">←<span class="desktop-only-text"> Список</span></button>
           <span class="status" id="status">Сохранено</span>
           <div class="toolbar-actions">
-            <button class="btn btn-secondary" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
-            <button class="btn btn-secondary" id="modeToggleBtn" title="Переключить просмотр Markdown">👁 Просмотр</button>
-            <button class="btn btn-secondary" id="pinBtn" title="Закрепить заметку">📌</button>
+            <button class="btn btn-secondary desktop-only" id="addChildBtn" title="Создать подзаметку внутри этой">+ Ветка</button>
+            <button class="btn btn-secondary desktop-only" id="pinBtn" title="Закрепить заметку">📌</button>
             <input type="file" id="fileInput" multiple hidden />
-            <button class="btn btn-secondary" id="attachBtn" title="Прикрепить файл (или Ctrl+V / перетаскивание)">📎</button>
-            <button class="btn btn-danger" id="deleteBtn">Удалить</button>
+            <button class="btn btn-danger desktop-only" id="deleteBtn">Удалить</button>
+
+            <button class="btn btn-secondary mobile-only mobile-att-btn" id="mobileAttBtn" title="Прикреплённые файлы">
+              📎 <span class="att-count" id="mobileAttCount">0</span>
+            </button>
+            <button class="btn btn-secondary mobile-only" id="mobileSettingsBtn" title="Свойства заметки">⚙</button>
           </div>
         </div>
 
+        <!-- Плашка сетевой блокировки -->
         <div class="lock-banner" id="lockBanner" style="display: none;">
           <span id="lockBannerText"></span>
           <button class="btn btn-sm" id="lockActionBtn" type="button">🔄 Проверить</button>
         </div>
 
-        <div class="meta-bar">
-          <div class="breadcrumbs" id="breadcrumbs"></div>
-          <label class="parent-picker">
-            <span>Ветка:</span>
-            <select id="parentSelect"></select>
-          </label>
+        <!-- Шторка свойств (на окне шире 760px прозрачна через display: contents) -->
+        <div class="mobile-settings-drawer" id="mobileSettingsDrawer">
+          <div class="mobile-settings-panel">
+            <div class="mobile-settings-header">
+              <span>Свойства заметки</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="mobileSettingsCloseBtn">✕</button>
+            </div>
+            <div class="mobile-settings-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="mobileAddChildBtn">+ Подзаметка</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="mobilePinBtn">📌 Закрепить</button>
+              <button type="button" class="btn btn-danger btn-sm" id="mobileDeleteBtn">🗑 Удалить</button>
+            </div>
+
+            <div class="meta-bar">
+              <div class="breadcrumbs" id="breadcrumbs"></div>
+              <div class="meta-controls">
+                <label class="width-picker" title="Ширина листа этой заметки">
+                  <span>Лист:</span>
+                  <select id="pageWidthPreset">
+                    <option value="420">Узкий — телефон (420)</option>
+                    <option value="1800">Широкий — ПК (1800)</option>
+                    <option value="3600">Максимум (3600)</option>
+                    <option value="custom">Свой</option>
+                  </select>
+                  <input type="number" id="pageWidthInput" min="320" max="3600" step="10" value="1800" />
+                  <span class="width-unit">px</span>
+                </label>
+                <label class="parent-picker">
+                  <span>Ветка:</span>
+                  <select id="parentSelect"></select>
+                </label>
+              </div>
+            </div>
+
+            <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
+            <div class="note-graphs-bar" id="noteGraphsBar"></div>
+
+            <div class="links-panel" id="linksPanel">
+              <div class="links-panel-header">
+                <span>Связи и зависимости</span>
+                <div class="add-link-form">
+                  <select id="linkTypeSelect">
+                    <option value="depends_on">Зависит от</option>
+                    <option value="blocks">Блокирует</option>
+                    <option value="related">Связано с</option>
+                  </select>
+                  <select id="linkTargetSelect"></select>
+                  <button class="btn btn-secondary btn-sm" id="addLinkBtn">+ Связать</button>
+                </div>
+              </div>
+              <div class="links-list" id="linksList"></div>
+            </div>
+          </div>
         </div>
 
         <input type="text" class="title-input" id="noteTitle" placeholder="Заголовок..." />
-        <input type="text" class="tags-input" id="noteTags" placeholder="Теги через запятую (например: работа, идеи)..." />
-        <div class="note-graphs-bar" id="noteGraphsBar"></div>
 
         <div class="upload-progress" id="uploadProgress">
           <div class="upload-progress-header">
@@ -177,40 +254,62 @@
           </div>
         </div>
 
-        <div class="images-gallery" id="imagesGallery"></div>
-        <div class="attachments-bar" id="attachmentsBar"></div>
-
+        <!-- Панель инструментов редактирования + компактный список файлов -->
         <div class="format-bar" id="formatBar">
-          <button class="fmt-btn" data-fmt="bold" title="Жирный"><b>B</b></button>
-          <button class="fmt-btn" data-fmt="italic" title="Курсив"><i>I</i></button>
-          <button class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
-          <button class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️ Задача</button>
-          <button class="fmt-btn" data-fmt="list" title="Список">• Список</button>
-          <button class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt; Код</button>
-          <button class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки">[[Ссылка]]</button>
+          <button type="button" class="fmt-btn" data-fmt="bold" title="Жирный (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="fmt-btn" data-fmt="italic" title="Курсив (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="fmt-btn" data-fmt="heading" title="Заголовок">H2</button>
+          <button type="button" class="fmt-btn" data-fmt="checklist" title="Чеклист">☑️<span class="fmt-label"> Задача</span></button>
+          <button type="button" class="fmt-btn" data-fmt="list" title="Список">•<span class="fmt-label"> Список</span></button>
+          <button type="button" class="fmt-btn" data-fmt="code" title="Блок кода">&lt;/&gt;</button>
+          <button type="button" class="fmt-btn" data-fmt="wikilink" title="Выбрать заметку для ссылки"><span class="fmt-full">[[Ссылка]]</span><span class="fmt-short">[[]]</span></button>
+
+          <span class="fmt-sep"></span>
+
+          <button type="button" class="fmt-btn fmt-accent" id="addTextBlockBtn" title="Добавить перемещаемый текстовый блок">+<span class="fmt-label"> Блок</span></button>
+          <button type="button" class="fmt-btn fmt-accent" id="arrowModeBtn" title="Соединить объекты стрелкой">↗<span class="fmt-label"> Стрелка</span></button>
+
+          <div class="att-dropdown desktop-only" id="attDropdown">
+            <button type="button" class="fmt-btn fmt-att-btn" id="attDropdownBtn" title="Прикреплённые файлы">
+              📎 Файлы <span class="att-count" id="attDropdownCount">0</span> ▾
+            </button>
+          </div>
         </div>
 
-        <textarea class="content-input" id="noteContent" placeholder="Текст заметки... Введи [[ для выбора ссылки на заметку, Ctrl+V — вставить скриншот."></textarea>
-        <div class="markdown-preview" id="markdownPreview"></div>
+        <!-- Контейнер листа с плавающими оверлеями -->
+        <div class="sheet-container">
+          <div class="canvas-hint" id="canvasHint" style="display: none;"></div>
 
-        <div class="links-panel" id="linksPanel">
-          <div class="links-panel-header">
-            <span>Связи и зависимости</span>
-            <div class="add-link-form">
-              <select id="linkTypeSelect">
-                <option value="depends_on">Зависит от</option>
-                <option value="blocks">Блокирует</option>
-                <option value="related">Связано с</option>
-              </select>
-              <select id="linkTargetSelect"></select>
-              <button class="btn btn-secondary btn-sm" id="addLinkBtn">+ Связать</button>
+          <div class="note-sheet-scroll" id="noteSheetScroll">
+            <div class="note-sheet" id="noteSheet">
+              <div class="note-editor" id="noteEditor" contenteditable="true" spellcheck="true" data-placeholder="Текст заметки... Введи [[ для ссылки на заметку, Ctrl+V — вставить скриншот."></div>
+              <svg class="arrows-layer" id="arrowsLayer"></svg>
+              <div class="arrow-labels-layer" id="arrowLabelsLayer"></div>
+              <div class="objects-layer" id="objectsLayer"></div>
             </div>
           </div>
-          <div class="links-list" id="linksList"></div>
+
+          <div class="arrow-toolbar" id="arrowToolbar" style="display: none;">
+            <span class="arrow-toolbar-title">Стрелка:</span>
+            <input type="text" id="arrowLabelInput" class="arrow-label-input" placeholder="Текст над стрелкой..." />
+            <div class="arrow-colors" id="arrowColors">
+              <button type="button" class="color-dot" data-color="#3b82f6" style="background:#3b82f6;" title="Синий"></button>
+              <button type="button" class="color-dot" data-color="#f59e0b" style="background:#f59e0b;" title="Оранжевый"></button>
+              <button type="button" class="color-dot" data-color="#10b981" style="background:#10b981;" title="Зелёный"></button>
+              <button type="button" class="color-dot" data-color="#ef4444" style="background:#ef4444;" title="Красный"></button>
+              <button type="button" class="color-dot" data-color="#9ca3af" style="background:#9ca3af;" title="Серый"></button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="arrowStraightBtn" title="Сбросить изгиб">Выпрямить</button>
+            <button type="button" class="btn btn-danger btn-sm" id="arrowDeleteBtn">Удалить</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="arrowDoneBtn">✕</button>
+          </div>
         </div>
       </div>
     </main>
   </div>
+
+  <!-- Выпадающий список прикреплённых файлов (поверх интерфейса) -->
+  <div class="att-dropdown-menu" id="attDropdownMenu"></div>
 
   <!-- Полноэкранный просмотр картинок (Lightbox) -->
   <div class="lightbox-modal" id="lightboxModal" style="display: none;">
