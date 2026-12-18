@@ -30,8 +30,12 @@ let networkInstance = null;
 let lastGraphSignature = '';
 
 // Состояние единого WYSIWYG-редактора и холста
-const STANDARD_WIDTHS = [420, 1800, 3600];
-let currentPageWidth = 1800;
+const STANDARD_WIDTH = 1500;
+const CUSTOM_WIDTH_STORAGE_KEY = 'kb_win_custom_page_width';
+let savedCustomWidth = loadSavedCustomWidth();
+let currentPageWidth = STANDARD_WIDTH;
+let saveWidthFeedbackTimer = null;
+
 let canvasObjects = [];
 let canvasArrows = [];
 let selectedObjId = null;
@@ -83,6 +87,7 @@ const lockActionBtn = document.getElementById('lockActionBtn');
 const breadcrumbsEl = document.getElementById('breadcrumbs');
 const pageWidthPresetEl = document.getElementById('pageWidthPreset');
 const pageWidthInputEl = document.getElementById('pageWidthInput');
+const saveCustomWidthBtn = document.getElementById('saveCustomWidthBtn');
 const parentSelect = document.getElementById('parentSelect');
 const titleInput = document.getElementById('noteTitle');
 const tagsInput = document.getElementById('noteTags');
@@ -145,12 +150,31 @@ function uid(prefix) {
 }
 
 function getDefaultPageWidth() {
-  return 1800;
+  return STANDARD_WIDTH;
 }
 
 function clampPageWidth(val) {
-  const num = Math.round(Number(val) || getDefaultPageWidth());
+  const num = Math.round(Number(val) || STANDARD_WIDTH);
   return Math.max(320, Math.min(3600, num));
+}
+
+function loadSavedCustomWidth() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_WIDTH_STORAGE_KEY);
+    if (!raw) return null;
+    const num = Math.round(Number(raw));
+    if (Number.isFinite(num) && num >= 320 && num <= 3600) return num;
+  } catch {}
+  return null;
+}
+
+function persistCustomWidth(px) {
+  const clean = clampPageWidth(px);
+  savedCustomWidth = clean;
+  try {
+    localStorage.setItem(CUSTOM_WIDTH_STORAGE_KEY, String(clean));
+  } catch {}
+  return clean;
 }
 
 function shortUserName(userLabel) {
@@ -515,6 +539,7 @@ function applyLockUI() {
   parentSelect.disabled = ro;
   pageWidthPresetEl.disabled = ro;
   pageWidthInputEl.disabled = ro;
+  saveCustomWidthBtn.disabled = ro;
   pinBtn.disabled = ro;
   mobilePinBtn.disabled = ro;
   deleteBtn.disabled = ro;
@@ -561,6 +586,7 @@ lockActionBtn.onclick = async () => {
 };
 
 async function initApp() {
+  renderPageWidthOptions();
   if (tauriInvoke) {
     try {
       clientInfo = await tauriInvoke('get_client_info');
@@ -727,12 +753,43 @@ openDataDirBtn.onclick = async () => {
   }
 };
 
-// --- Ширина листа для текущей заметки ---
-function applyPageWidth(width, shouldClampObjects = false) {
+// --- Ширина листа: «Стандартная (1500)», «Пользовательская» (сохраняемая) и «Вручную» ---
+function renderPageWidthOptions() {
+  pageWidthPresetEl.innerHTML = '';
+
+  const stdOpt = document.createElement('option');
+  stdOpt.value = 'standard';
+  stdOpt.textContent = `Стандартная (${STANDARD_WIDTH})`;
+  pageWidthPresetEl.appendChild(stdOpt);
+
+  if (savedCustomWidth !== null) {
+    const customOpt = document.createElement('option');
+    customOpt.value = 'saved_custom';
+    customOpt.textContent = `Пользовательская (${savedCustomWidth})`;
+    pageWidthPresetEl.appendChild(customOpt);
+  }
+
+  const manualOpt = document.createElement('option');
+  manualOpt.value = 'manual';
+  manualOpt.textContent = 'Вручную';
+  pageWidthPresetEl.appendChild(manualOpt);
+}
+
+function applyPageWidth(width, shouldClampObjects = false, preferSavedCustom = false) {
   currentPageWidth = clampPageWidth(width);
   noteSheetEl.style.width = `${currentPageWidth}px`;
   pageWidthInputEl.value = currentPageWidth;
-  pageWidthPresetEl.value = STANDARD_WIDTHS.includes(currentPageWidth) ? String(currentPageWidth) : 'custom';
+
+  renderPageWidthOptions();
+  if (preferSavedCustom && savedCustomWidth !== null && currentPageWidth === savedCustomWidth) {
+    pageWidthPresetEl.value = 'saved_custom';
+  } else if (currentPageWidth === STANDARD_WIDTH) {
+    pageWidthPresetEl.value = 'standard';
+  } else if (savedCustomWidth !== null && currentPageWidth === savedCustomWidth) {
+    pageWidthPresetEl.value = 'saved_custom';
+  } else {
+    pageWidthPresetEl.value = 'manual';
+  }
 
   if (shouldClampObjects) {
     let changed = false;
@@ -762,19 +819,51 @@ function applyPageWidth(width, shouldClampObjects = false) {
 
 pageWidthPresetEl.addEventListener('change', () => {
   if (activeNoteReadOnly) return;
-  if (pageWidthPresetEl.value === 'custom') {
+  const val = pageWidthPresetEl.value;
+  if (val === 'manual') {
     pageWidthInputEl.focus();
     pageWidthInputEl.select();
     return;
   }
-  applyPageWidth(Number(pageWidthPresetEl.value), true);
+  if (val === 'saved_custom' && savedCustomWidth !== null) {
+    applyPageWidth(savedCustomWidth, true, true);
+    scheduleSave();
+    return;
+  }
+  applyPageWidth(STANDARD_WIDTH, true, false);
   scheduleSave();
 });
 
 pageWidthInputEl.addEventListener('change', () => {
   if (activeNoteReadOnly) return;
-  applyPageWidth(pageWidthInputEl.value, true);
+  applyPageWidth(pageWidthInputEl.value, true, false);
   scheduleSave();
+});
+
+pageWidthInputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (!activeNoteReadOnly) {
+      applyPageWidth(pageWidthInputEl.value, true, false);
+      scheduleSave();
+    }
+    pageWidthInputEl.blur();
+  }
+});
+
+saveCustomWidthBtn.addEventListener('click', () => {
+  if (activeNoteReadOnly) return;
+  const savedPx = persistCustomWidth(pageWidthInputEl.value);
+  applyPageWidth(savedPx, true, true);
+  scheduleSave();
+
+  saveCustomWidthBtn.textContent = '✓';
+  saveCustomWidthBtn.classList.add('saved');
+  clearTimeout(saveWidthFeedbackTimer);
+  saveWidthFeedbackTimer = setTimeout(() => {
+    saveCustomWidthBtn.textContent = '💾';
+    saveCustomWidthBtn.classList.remove('saved');
+  }, 1200);
 });
 
 // --- Выпадающий фильтр тегов ---
