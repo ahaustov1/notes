@@ -39,6 +39,16 @@
       color: #fbbf24;
       border: 1px solid rgba(245, 158, 11, 0.35);
     }
+    .width-save-btn {
+      padding: 3px 7px;
+      font-size: 12px;
+      line-height: 1.2;
+      flex-shrink: 0;
+    }
+    .width-save-btn.saved {
+      background: rgba(34, 197, 94, 0.22);
+      color: #4ade80;
+    }
     .editor-fields.read-only .title-input,
     .editor-fields.read-only .tags-input {
       opacity: 0.85;
@@ -203,17 +213,16 @@
             <div class="meta-bar">
               <div class="breadcrumbs" id="breadcrumbs"></div>
               <div class="meta-controls">
-                <label class="width-picker" title="Ширина листа этой заметки">
+                <div class="width-picker" title="Ширина листа этой заметки">
                   <span>Лист:</span>
                   <select id="pageWidthPreset">
-                    <option value="420">Узкий — телефон (420)</option>
-                    <option value="1800">Широкий — ПК (1800)</option>
-                    <option value="3600">Максимум (3600)</option>
-                    <option value="custom">Свой</option>
+                    <option value="standard">Стандартная (1500)</option>
+                    <option value="manual">Вручную</option>
                   </select>
-                  <input type="number" id="pageWidthInput" min="320" max="3600" step="10" value="1800" />
+                  <input type="number" id="pageWidthInput" min="320" max="3600" step="10" value="1500" />
                   <span class="width-unit">px</span>
-                </label>
+                  <button type="button" class="btn btn-secondary btn-sm width-save-btn" id="saveCustomWidthBtn" title="Сохранить текущую ширину как пользовательскую">💾</button>
+                </div>
                 <label class="parent-picker">
                   <span>Ветка:</span>
                   <select id="parentSelect"></select>
